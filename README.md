@@ -53,6 +53,11 @@ cp artifacts/memory-template.md ~/.hermes/memories/MEMORY.md
 
 # Verify
 ./scripts/verify-deployment.sh
+
+# Pin the immutable soul sections (root; run after any intentional edit inside a
+# IMMUTABLE block, then verify — drift exits 1, bad input exits 2)
+sudo ./scripts/install-soul-baseline.sh
+python3 scripts/soul-integrity-check.py --soul artifacts/soul-template.md
 ```
 
 ### 3. Done
@@ -147,11 +152,13 @@ prompt change had caught in six review cycles.
 
 ## Permission Creep Guards (Non-Negotiable)
 
-*All four guards below are enforced by: prompt only — no code reads stability-limits.yaml.*
+*Guards 1, 2 and 4 are enforced by: prompt only — no code reads stability-limits.yaml. Guard 3 is
+split: the two protected regions of `artifacts/soul-template.md` are hash-pinned by
+`scripts/soul-integrity-check.py`; the rest is prompt only.*
 
 1. **Critic bias toward REJECT** — stability over agreeableness
 2. **Max 1 autonomy change/week** — evidence must be repeated & clear
-3. **Hard lines declared immutable** — "Always Ask", safety floors, approvals.deny (no filesystem immutability)
+3. **Hard lines declared immutable** — "Always Ask", safety floors, approvals.deny (only the two `soul-template.md` regions are hash-pinned; `approvals.deny` and the live `SOUL.md` are not)
 4. **Rejections logged** — critic explains why autonomy expansion denied
 
 ---
