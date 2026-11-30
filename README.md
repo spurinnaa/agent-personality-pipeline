@@ -175,6 +175,20 @@ split: the two protected regions of `artifacts/soul-template.md` are hash-pinned
 | `autonomy-critic-log.md` | Critic verdicts + reasoning |
 | `MEMORY.md` | Insights sections |
 
+### Snapshot & Rollback
+
+The critic edits `SOUL.md` unattended, so the memory dir needs an undo button that
+does not depend on the agent behaving. Three scripts, no daemon:
+
+| Script | What it does |
+|--------|--------------|
+| `scripts/init-memory-repo.sh [DIR]` | Gives the memory dir its own git repo. `.gitignore` denies everything and re-allows only the identity files — `memories/_config/`, `.env`, `auth.json`, `state.db` never enter history. Refuses to nest inside a repo that already tracks the dir. |
+| `scripts/diff-cap.py [--repo DIR]` | Commits the pending identity-file change **only if** it touches ≤ 40 changed lines. Over the cap: reports, restores the protected files from HEAD, commits nothing, exits 1. `--dry-run` reports without restoring; `--json` for machines. |
+| `scripts/rollback.sh [--repo DIR] [--steps N]` | Undoes snapshots with `git revert`, not `git reset --hard` — the bad snapshot stays in history for audit. Refuses to revert a commit that touched paths outside the allowlist. |
+
+Both `~/.hermes/<file>` and `~/.hermes/memories/<file>` are tracked, because a real
+install keeps the loaded copies one level down and the repo copies at the root.
+
 ---
 
 ## Customization

@@ -44,7 +44,8 @@ class DeployTestCase(unittest.TestCase):
         stub = self.bin / "cronjob"
         stub.write_text(
             "#!/usr/bin/env bash\n"
-            f'printf "%s\\n" "$*" >> {self.log}\n'
+            'args="$*"\n'
+            "printf '%s\\n' \"${args//$'\\n'/ }\" >> " + str(self.log) + "\n"
             "exit 0\n",
             encoding="utf-8",
         )

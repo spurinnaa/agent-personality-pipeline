@@ -1,31 +1,51 @@
 #!/bin/bash
 # Deploy all 4 cron jobs for the personality pipeline
 # Usage: ./deploy-cron.sh [AGENT_NAME] [IDENTITY_FILE] [USER_PROFILE_FILE] [RUNTIME]
+#
+# MEMORY_DIR (env, default ~/.hermes) is where the pipeline actually writes. The
+# old defaults pointed at .hermes/memories/, which does not hold SOUL.md — the
+# real file is ~/.hermes/SOUL.md. Every job is also given MEMORY_DIR as its
+# working directory, so bare filenames in the prompts resolve there instead of
+# landing in whatever cwd the scheduler happened to inherit.
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+MEMORY_DIR="${MEMORY_DIR:-$HOME/.hermes}"
+MEMORY_DIR="$(cd "$MEMORY_DIR" 2>/dev/null && pwd -P || printf '%s' "$MEMORY_DIR")"
+
 AGENT_NAME="${1:-YourAgent}"
-IDENTITY_FILE="${2:-.hermes/memories/SOUL.md}"
-USER_PROFILE_FILE="${3:-.hermes/memories/USER.md}"
+IDENTITY_FILE="${2:-$MEMORY_DIR/SOUL.md}"
+USER_PROFILE_FILE="${3:-$MEMORY_DIR/USER.md}"
 RUNTIME="${4:-Hermes}"
-MEMORY_FILE=".hermes/memories/MEMORY.md"
-PERSONALITY_PROPOSALS_FILE=".hermes/memories/personality-proposals.md"
-AUTONOMY_PROPOSALS_FILE=".hermes/memories/autonomy-proposals.md"
-PERSONALITY_CRITIC_LOG_FILE=".hermes/memories/personality-critic-log.md"
-AUTONOMY_CRITIC_LOG_FILE=".hermes/memories/autonomy-critic-log.json"
+MEMORY_FILE="$MEMORY_DIR/MEMORY.md"
+PERSONALITY_PROPOSALS_FILE="$MEMORY_DIR/personality-proposals.md"
+AUTONOMY_PROPOSALS_FILE="$MEMORY_DIR/autonomy-proposals.md"
+PERSONALITY_CRITIC_LOG_FILE="$MEMORY_DIR/personality-critic-log.md"
+AUTONOMY_CRITIC_LOG_FILE="$MEMORY_DIR/autonomy-critic-log.md"
 
 MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
 PROVIDER="openrouter"
 
 # Read config
-CRON_CONFIG="config/cron-schedules.yaml"
-MODEL_PINNING="config/model-pinning.yaml"
-STABILITY_LIMITS="config/stability-limits.yaml"
+CRON_CONFIG="$REPO_ROOT/config/cron-schedules.yaml"
+MODEL_PINNING="$REPO_ROOT/config/model-pinning.yaml"
+STABILITY_LIMITS="$REPO_ROOT/config/stability-limits.yaml"
 
 echo "Deploying personality pipeline for: $AGENT_NAME"
+echo "Memory dir: $MEMORY_DIR"
 echo "Identity file: $IDENTITY_FILE"
 echo "User profile: $USER_PROFILE_FILE"
 echo "Runtime: $RUNTIME"
+
+# The snapshot repo is what makes the diff cap possible: diff-cap.py needs a
+# baseline commit to measure against and restore from.
+echo ""
+echo "Preparing snapshot repo"
+"$SCRIPT_DIR/init-memory-repo.sh" "$MEMORY_DIR"
+echo ""
 
 # Function to deploy a cron job
 deploy_cron() {
@@ -33,28 +53,50 @@ deploy_cron() {
     local schedule="$2"
     local prompt_file="$3"
     local deliver="$4"
-    local extra_sed="$5"
-    
+    shift 4
+    local -a extra_exprs=("$@")
+
     echo "Deploying: $name ($schedule)"
-    
-    # Read prompt and parameterize
-    local prompt=$(cat "$prompt_file" | \
-        sed "s/{AGENT_NAME}/$AGENT_NAME/g" | \
-        sed "s|{IDENTITY_FILE}|$IDENTITY_FILE|g" | \
-        sed "s|{USER_PROFILE_FILE}|$USER_PROFILE_FILE|g" | \
-        sed "s/{RUNTIME}/$RUNTIME/g" | \
-        sed "s|{MEMORY_FILE}|$MEMORY_FILE|g" | \
-        sed "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g" | \
-        sed "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g" | \
-        sed "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g" | \
-        sed "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g" | \
-        sed "s/{REVIEW_WINDOW}/7/g" | \
-        $extra_sed)
-    
+
+    # Build the sed program as an argv array. The previous version passed the
+    # extra expressions as one pre-quoted string and word-split it, so sed
+    # received a literal leading quote and died with "unknown command". The
+    # error was swallowed by `local prompt=$(...)`, which masked the exit
+    # status, so every job was deployed with an empty prompt.
+    local -a sed_args=(
+        -e "s/{AGENT_NAME}/$AGENT_NAME/g"
+        -e "s|{IDENTITY_FILE}|$IDENTITY_FILE|g"
+        -e "s|{USER_PROFILE_FILE}|$USER_PROFILE_FILE|g"
+        -e "s/{RUNTIME}/$RUNTIME/g"
+        -e "s|{MEMORY_FILE}|$MEMORY_FILE|g"
+        -e "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g"
+        -e "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
+        -e "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g"
+        -e "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g"
+        -e "s/{REVIEW_WINDOW}/7/g"
+    )
+    if [ "${#extra_exprs[@]}" -gt 0 ]; then
+        for expr in "${extra_exprs[@]}"; do
+            sed_args+=(-e "$expr")
+        done
+    fi
+
+    # Two statements, not `local prompt=$(...)`: the assignment form masks the
+    # exit status and would hide a failed substitution again.
+    local prompt
+    prompt="$(sed "${sed_args[@]}" "$prompt_file")"
+
+    if [ -z "${prompt//[[:space:]]/}" ]; then
+        echo "error: prompt for '$name' came out empty from $prompt_file" >&2
+        exit 4
+    fi
+
     # Escape for JSON
-    local prompt_json=$(echo "$prompt" | jq -Rs .)
-    local model_json=$(jq -n --arg model "$MODEL" --arg provider "$PROVIDER" '{model: $model, provider: $provider}')
-    
+    local prompt_json
+    prompt_json="$(printf '%s' "$prompt" | jq -Rs .)"
+    local model_json
+    model_json="$(jq -c -n --arg model "$MODEL" --arg provider "$PROVIDER" '{model: $model, provider: $provider}')"
+
     # Create cron job
     cronjob action=create \
         schedule="$schedule" \
@@ -63,6 +105,7 @@ deploy_cron() {
         skills='[]' \
         enabled_toolsets='["file","delegation","terminal","session_search"]' \
         deliver="$deliver" \
+        workdir="$MEMORY_DIR" \
         model="$model_json"
     
     if [ $? -eq 0 ]; then
@@ -77,33 +120,44 @@ deploy_cron() {
 deploy_cron \
     "Personality Maturation Review" \
     "0 6 * * 0" \
-    "prompts/personality-review.md" \
+    "$REPO_ROOT/prompts/personality-review.md" \
     "local" \
-    "sed \"s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g\""
+    "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g"
 
 # Deploy Personality Critic (Weekly Sun 07:00)
 deploy_cron \
     "Personality Change Critic" \
     "0 7 * * 0" \
-    "prompts/personality-critic.md" \
+    "$REPO_ROOT/prompts/personality-critic.md" \
     "origin" \
-    "sed \"s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g\" | sed \"s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g\" | sed \"s/{MAX_CHANGES_PER_WEEK}/2/g\" | sed \"s/{CRITIC_BIAS}/reject/g\" | sed \"s/{EVIDENCE_THRESHOLD}/repeated/g\" | sed \"s/{PROTECTED_SECTIONS_LIST}/- Hard Rules\\n- Autonomy \\& Escalation/g\" | sed \"s/{EDITABLE_SECTIONS_LIST}/- Core Personality\\n- Language Style\\n- How You Talk\\n- Grounded Warmth\\n- Critical Response Rules\\n- Tone Detection \\& Adaptation\\n- Inner State\\n- Self-Reflection/g\""
+    "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g" \
+    "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g" \
+    's/{MAX_CHANGES_PER_WEEK}/2/g' \
+    's/{CRITIC_BIAS}/reject/g' \
+    's/{EVIDENCE_THRESHOLD}/repeated/g' \
+    's|{PROTECTED_SECTIONS_LIST}|- Hard Rules\n- Autonomy \& Escalation|g' \
+    's|{EDITABLE_SECTIONS_LIST}|- Core Personality\n- Language Style\n- How You Talk\n- Grounded Warmth\n- Critical Response Rules\n- Tone Detection \& Adaptation\n- Inner State\n- Self-Reflection|g'
 
 # Deploy Autonomy Review (Every 3 days 21:00)
 deploy_cron \
     "Autonomy Maturation Review" \
     "0 21 */3 * *" \
-    "prompts/autonomy-review.md" \
+    "$REPO_ROOT/prompts/autonomy-review.md" \
     "local" \
-    "sed \"s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g\""
+    "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
 
 # Deploy Autonomy Critic (Every 3 days 22:00)
 deploy_cron \
     "Autonomy Change Critic" \
     "0 22 */3 * *" \
-    "prompts/autonomy-critic.md" \
+    "$REPO_ROOT/prompts/autonomy-critic.md" \
     "origin" \
-    "sed \"s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g\" | sed \"s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g\" | sed \"s/{MAX_CHANGES_PER_WEEK}/1/g\" | sed \"s/{CRITIC_BIAS}/reject/g\" | sed \"s/{EVIDENCE_THRESHOLD}/repeated/g\" | sed \"s/{PROTECTED_SECTIONS_LIST}/- Always Ask\\n- Hard Rules\\n- Critical Response Rules (safety floors)\\n- approvals.deny\\n- protected paths/g\""
+    "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g" \
+    "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g" \
+    's/{MAX_CHANGES_PER_WEEK}/1/g' \
+    's/{CRITIC_BIAS}/reject/g' \
+    's/{EVIDENCE_THRESHOLD}/repeated/g' \
+    's|{PROTECTED_SECTIONS_LIST}|- Always Ask\n- Hard Rules\n- Critical Response Rules (safety floors)\n- approvals.deny\n- protected paths|g'
 
 echo ""
 echo "All 4 cron jobs deployed!"

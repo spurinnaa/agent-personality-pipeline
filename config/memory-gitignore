@@ -1,0 +1,17 @@
+# Deny everything, then re-allow only the identity files.
+# The memory dir holds live credentials (.env, auth.json, state.db,
+# memories/_config/). Auto-commit runs unattended, so the default must be no.
+*
+!/.gitignore
+!/SOUL.md
+!/USER.md
+!/MEMORY.md
+!/personality-proposals.md
+!/autonomy-proposals.md
+!/personality-critic-log.md
+!/autonomy-critic-log.md
+!memories/
+memories/*
+!memories/SOUL.md
+!memories/USER.md
+!memories/MEMORY.md

@@ -57,7 +57,7 @@ class FreshInit(InitTestCase):
 
     def test_tracks_the_identity_files(self):
         self.init(str(self.dir))
-        self.assertEqual(tracked(self.dir), sorted(IDENTITY_FILES) + [".gitignore"])
+        self.assertEqual(tracked(self.dir), sorted([*IDENTITY_FILES, ".gitignore"]))
 
     def test_writes_a_gitignore(self):
         self.init(str(self.dir))
@@ -143,6 +143,9 @@ class RefusesToNest(InitTestCase):
         inner = outer / "hermes"
         inner.mkdir()
         (inner / "SOUL.md").write_text("hi\n", encoding="utf-8")
+        # the outer repo actively tracks a file inside the would-be memory dir
+        git(outer, "add", "--", "hermes/SOUL.md")
+        git(outer, "commit", "-q", "-m", "track the memory dir")
         proc = self.init(str(inner))
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertFalse((inner / ".git").exists())
@@ -180,6 +183,48 @@ class MissingSoulIsTolerated(InitTestCase):
         proc = self.init(str(self.dir))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn("SOUL.md", tracked(self.dir))
+
+
+class RealLayoutWithSecrets(InitTestCase):
+    """The layout that actually exists on the box: identity files under
+    memories/, plus a memories/_config/ full of API keys and a root .env."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # the real install keeps the loaded copies one level down
+        for name in ("SOUL.md", "USER.md", "MEMORY.md"):
+            (self.dir / name).unlink()
+        mem = self.dir / "memories"
+        mem.mkdir()
+        for name in ("SOUL.md", "USER.md", "MEMORY.md"):
+            (mem / name).write_text(f"# {name}\n", encoding="utf-8")
+        # credentials that must never end up in a snapshot commit
+        (self.dir / ".env").write_text("ANTHROPIC_API_KEY=[REDACTED]\n", encoding="utf-8")
+        (self.dir / "auth.json").write_text('{"k":"[REDACTED]"}\n', encoding="utf-8")
+        cfg = mem / "_config"
+        cfg.mkdir()
+        (cfg / "keys.env").write_text("sk-[REDACTED]\n", encoding="utf-8")
+
+    def test_tracks_the_memories_identity_files(self):
+        proc = self.init(str(self.dir))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        names = tracked(self.dir)
+        for want in ("memories/SOUL.md", "memories/USER.md", "memories/MEMORY.md"):
+            self.assertIn(want, names)
+
+    def test_never_tracks_credentials(self):
+        self.init(str(self.dir))
+        names = set(tracked(self.dir))
+        for secret in (".env", "auth.json", "memories/_config/keys.env"):
+            self.assertNotIn(secret, names)
+        # and the whole _config dir is invisible
+        self.assertFalse(any(n.startswith("memories/_config/") for n in names))
+
+    def test_the_baseline_commit_carries_no_secret_bytes(self):
+        self.init(str(self.dir))
+        blob = git(self.dir, "log", "-p", "--all").stdout
+        self.assertNotIn("[REDACTED]", blob)
+        self.assertNotIn("sk-", blob)
 
 
 if __name__ == "__main__":

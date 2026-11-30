@@ -41,6 +41,17 @@ IDENTITY_FILES = (
     "autonomy-critic-log.md",
 )
 
+# On a real install the loaded USER.md/MEMORY.md live under memories/, so the
+# snapshot has to reach one level down as well. Everything else in that folder
+# (notably memories/_config/) must stay invisible to git.
+MEMORIES_FILES = (
+    "memories/SOUL.md",
+    "memories/USER.md",
+    "memories/MEMORY.md",
+)
+
+SNAPSHOT_PATHS = IDENTITY_FILES + MEMORIES_FILES
+
 FIXED_DATE = "2026-01-01T00:00:00+0000"
 
 

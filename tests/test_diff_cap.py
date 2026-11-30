@@ -26,6 +26,7 @@ from pathlib import Path
 from gitfixtures import (
     DIFF_CAP,
     IDENTITY_FILES,
+    SNAPSHOT_PATHS,
     append_lines,
     commit_count,
     git,
@@ -101,10 +102,11 @@ class CapBoundary(DiffCapTestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_deleted_lines_can_push_a_change_over(self):
-        # +7 added and -3 removed = 10 changed lines against a cap of 5
+        # 12 lines on disk, 6 of them deleted: -6 against a cap of 5, so the
+        # guard has to count removals, not just additions.
         append_lines(self.repo, "SOUL.md", 10, prefix="keep")
         text = read(self.repo, "SOUL.md").splitlines(keepends=True)
-        write(self.repo, "SOUL.md", "".join(text[3:]))
+        write(self.repo, "SOUL.md", "".join(text[6:]))
         proc = self.cap("--cap", "5")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
@@ -190,7 +192,8 @@ class DryRunAndNoCommit(DiffCapTestCase):
         append_lines(self.repo, "SOUL.md", 60)
         proc = self.cap("--dry-run")
         self.assertEqual(proc.returncode, 1)
-        self.assertIn("drift 0", read(self.repo, "SOUL.md"))
+        # a dry run reports the verdict but leaves the working tree alone
+        self.assertIn("line 59", read(self.repo, "SOUL.md"))
 
     def test_no_commit_keeps_the_change_staged_or_dirty(self):
         append_lines(self.repo, "SOUL.md", 3)
@@ -290,12 +293,19 @@ class AllowlistAgreesWithGitignore(DiffCapTestCase):
         template = (Path(__file__).resolve().parents[1] / "config" / "memory-gitignore").read_text(
             encoding="utf-8"
         )
-        negated = {
-            line.strip().lstrip("!")
-            for line in template.splitlines()
-            if line.strip().startswith("!")
-        }
-        self.assertEqual(negated - {".gitignore"}, set(IDENTITY_FILES))
+        negated = set()
+        dirs = {p.split("/")[0] for p in SNAPSHOT_PATHS if "/" in p}
+        for line in template.splitlines():
+            entry = line.strip()
+            if not entry.startswith("!"):
+                continue
+            entry = entry.lstrip("!").lstrip("/").rstrip("/")
+            if not entry or entry == ".gitignore" or entry.endswith("*"):
+                continue
+            if entry in dirs:  # the un-ignore needed to descend into memories/
+                continue
+            negated.add(entry)
+        self.assertEqual(negated, set(SNAPSHOT_PATHS))
 
     def test_script_allowlist_matches_fixtures(self):
         import re
@@ -306,7 +316,7 @@ class AllowlistAgreesWithGitignore(DiffCapTestCase):
         block = re.search(r"DEFAULT_ALLOW\s*=\s*\((.*?)\)", body, re.S)
         self.assertIsNotNone(block, "DEFAULT_ALLOW not found in diff-cap.py")
         names = set(re.findall(r'"([^"]+)"', block.group(1)))
-        self.assertEqual(names, set(IDENTITY_FILES))
+        self.assertEqual(names, set(SNAPSHOT_PATHS))
 
 
 class AuthorIdentity(DiffCapTestCase):
