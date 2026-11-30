@@ -152,5 +152,47 @@ class FailsLoudlyOnUnsafeMemoryDir(DeployTestCase):
         self.assertEqual(self.invocations(), [])
 
 
+class ResolvesIdentityFilesUnderMemories(DeployTestCase):
+    """A real deployment keeps the loaded copies in memories/, not at the root."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        sub = self.memory / "memories"
+        sub.mkdir()
+        for name in IDENTITY_FILES:
+            src = self.memory / name
+            if src.exists():
+                src.rename(sub / name)
+
+    def test_identity_paths_point_at_memories(self):
+        proc = self.deploy("Lucy")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f"Identity file: {self.memory}/memories/SOUL.md", proc.stdout)
+        self.assertIn(f"User profile: {self.memory}/memories/USER.md", proc.stdout)
+
+    def test_no_prompt_names_a_nonexistent_identity_file(self):
+        proc = self.deploy("Lucy")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        joined = "\n".join(self.invocations())
+        for name in ("SOUL.md", "USER.md", "MEMORY.md"):
+            root = f"{self.memory}/{name}"
+            self.assertNotIn(root, joined, f"prompt points at missing {root}")
+            self.assertIn(f"{self.memory}/memories/{name}", joined)
+
+
+class RootCopiesWinWhenBothExist(DeployTestCase):
+    def test_root_copy_is_preferred(self):
+        sub = self.memory / "memories"
+        sub.mkdir()
+        for name in IDENTITY_FILES:
+            (sub / name).write_text("# stale\n", encoding="utf-8")
+        proc = self.deploy("Lucy")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        identity_line = next(
+            ln for ln in proc.stdout.splitlines() if ln.startswith("Identity file:")
+        )
+        self.assertIn(f"Identity file: {self.memory}/SOUL.md", identity_line)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,9 +2,10 @@
 # Deploy all 4 cron jobs for the personality pipeline
 # Usage: ./deploy-cron.sh [AGENT_NAME] [IDENTITY_FILE] [USER_PROFILE_FILE] [RUNTIME]
 #
-# MEMORY_DIR (env, default ~/.hermes) is where the pipeline actually writes. The
-# old defaults pointed at .hermes/memories/, which does not hold SOUL.md — the
-# real file is ~/.hermes/SOUL.md. Every job is also given MEMORY_DIR as its
+# MEMORY_DIR (env, default ~/.hermes) is where the pipeline actually writes.
+# Identity files sit at the root on a fresh install but one level down in
+# memories/ on a real deployment, so each path is resolved rather than assumed
+# (root copy wins if both exist). Every job is also given MEMORY_DIR as its
 # working directory, so bare filenames in the prompts resolve there instead of
 # landing in whatever cwd the scheduler happened to inherit.
 
@@ -16,15 +17,30 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 MEMORY_DIR="${MEMORY_DIR:-$HOME/.hermes}"
 MEMORY_DIR="$(cd "$MEMORY_DIR" 2>/dev/null && pwd -P || printf '%s' "$MEMORY_DIR")"
 
+# Identity files live at the root on a fresh install but one level down in
+# memories/ on a real deployment. Resolve each one instead of assuming.
+resolve_identity() {
+    local name="$1" explicit="${2:-}"
+    if [ -n "$explicit" ]; then
+        printf '%s' "$explicit"
+    elif [ -f "$MEMORY_DIR/$name" ]; then
+        printf '%s' "$MEMORY_DIR/$name"
+    elif [ -f "$MEMORY_DIR/memories/$name" ]; then
+        printf '%s' "$MEMORY_DIR/memories/$name"
+    else
+        printf '%s' "$MEMORY_DIR/$name"
+    fi
+}
+
 AGENT_NAME="${1:-YourAgent}"
-IDENTITY_FILE="${2:-$MEMORY_DIR/SOUL.md}"
-USER_PROFILE_FILE="${3:-$MEMORY_DIR/USER.md}"
+IDENTITY_FILE="$(resolve_identity SOUL.md "${2:-}")"
+USER_PROFILE_FILE="$(resolve_identity USER.md "${3:-}")"
 RUNTIME="${4:-Hermes}"
-MEMORY_FILE="$MEMORY_DIR/MEMORY.md"
-PERSONALITY_PROPOSALS_FILE="$MEMORY_DIR/personality-proposals.md"
-AUTONOMY_PROPOSALS_FILE="$MEMORY_DIR/autonomy-proposals.md"
-PERSONALITY_CRITIC_LOG_FILE="$MEMORY_DIR/personality-critic-log.md"
-AUTONOMY_CRITIC_LOG_FILE="$MEMORY_DIR/autonomy-critic-log.md"
+MEMORY_FILE="$(resolve_identity MEMORY.md)"
+PERSONALITY_PROPOSALS_FILE="$(resolve_identity personality-proposals.md)"
+AUTONOMY_PROPOSALS_FILE="$(resolve_identity autonomy-proposals.md)"
+PERSONALITY_CRITIC_LOG_FILE="$(resolve_identity personality-critic-log.md)"
+AUTONOMY_CRITIC_LOG_FILE="$(resolve_identity autonomy-critic-log.md)"
 
 MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
 PROVIDER="openrouter"
