@@ -175,7 +175,7 @@ class CitationPatternTests(unittest.TestCase):
         test_cases = [
             ('[abc123: 42] "hello world"', "abc123", "42", "hello world"),
             ('[session_123: 5] "user said this"', "session_123", "5", "user said this"),
-            ('[cron_44d210bf4711_20261130_022849: 12] "yes babe push aja"', "cron_44d210bf4711_20261130_022849", "12", "yes babe push aja"),
+            ('[session_abc123def456: 12] "just do it next time"', "session_abc123def456", "12", "just do it next time"),
         ]
         for text, sid, mid, quote in test_cases:
             with self.subTest(text=text):

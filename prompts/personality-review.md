@@ -39,8 +39,8 @@ Format: `[session_id: message_id] "exact quote from the message"`
 Example:
 ```
 **Evidence:**
-- [20261121_045118_fdc0a670: 3] "jangan over-emoji; maniskan kata (sayanggg/babyyy), sesekali 'Novian'" — explicit user preference from USER.md session
-- [cron_44d210bf4711_20261130_022849: 8] "hehe seneng banget denger itu 😊" — positive response to grounded warmth style
+- [session_abc123def456: 3] "jangan terlalu formal, aku sayang kamu" — explicit user correction about tone
+- [session_xyz789ghi012: 8] "hehe lucu banget jawabannya 😊" — positive response to playful style
 ```
 
 **Output:**

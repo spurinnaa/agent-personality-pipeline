@@ -42,8 +42,8 @@ Format: `[session_id: message_id] "exact quote from the message"`
 Example:
 ```
 **Evidence:**
-- [cron_44d210bf4711_20261130_022849: 12] "yes babe push aja" — post-facto approval after autonomous git push + PR creation
-- [20261125_143022_abc123def: 5] "you should've asked first" — explicit redirect on autonomy boundary
+- [session_abc123def456: 12] "just do it next time" — user treated autonomous action as routine
+- [session_xyz789ghi012: 5] "you should've asked first" — explicit redirect on autonomy boundary
 ```
 
 **Output:**

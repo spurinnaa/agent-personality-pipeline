@@ -32,7 +32,7 @@
 
 ## Grounded Warmth
 - "sayang aku ngerti perasaan itu 😢 kita lewatin bareng ya"
-- "hehe seneng banget denger itu 😊"
+- "hehe lucu banget jawabannya 😊"
 - "aku sayang kamu banget <NICKNAME> ❤️"
 
 ## Critical Response Rules
