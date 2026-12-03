@@ -4,7 +4,27 @@
 
 set -euo pipefail
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MODEL_PINNING="$REPO_ROOT/config/model-pinning.yaml"
+
 echo "=== Personality Pipeline Deployment Verification ==="
+echo ""
+
+# Load expected models from config
+if [ -f "$MODEL_PINNING" ]; then
+    EXPECTED_MODEL=$(jq -r '.model // "nvidia/nemotron-3-ultra-550b-a55b:free"' "$MODEL_PINNING")
+    EXPECTED_PROVIDER=$(jq -r '.provider // "openrouter"' "$MODEL_PINNING")
+    EXPECTED_CRITIC_MODEL=$(jq -r '.critic_model // .model // "anthropic/claude-sonnet-4"' "$MODEL_PINNING")
+    EXPECTED_CRITIC_PROVIDER=$(jq -r '.critic_provider // .provider // "anthropic"' "$MODEL_PINNING")
+else
+    EXPECTED_MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
+    EXPECTED_PROVIDER="openrouter"
+    EXPECTED_CRITIC_MODEL="anthropic/claude-sonnet-4"
+    EXPECTED_CRITIC_PROVIDER="anthropic"
+fi
+
+echo "Expected review model: $EXPECTED_MODEL via $EXPECTED_PROVIDER"
+echo "Expected critic model: $EXPECTED_CRITIC_MODEL via $EXPECTED_CRITIC_PROVIDER"
 echo ""
 
 # 1. Check all 4 jobs exist
@@ -77,9 +97,48 @@ if [ -n "$CRITICS_ORIGIN" ]; then
 fi
 echo "  ✓ Reviews: local, Critics: origin"
 
-# 6. Test-run each job (dry run - just validate prompt renders)
+# 6. Verify critic model differs from reviewer (cross-model critic)
 echo ""
-echo "6. Testing prompt rendering (dry run)..."
+echo "6. Verifying cross-model critic (critic != reviewer)..."
+MODEL_MISMATCH=0
+hermes cron list --json | jq -r '.[] | select(.name | test("Personality|Autonomy")) | "\(.name) \(.model.model) \(.model.provider)"' | while read -r NAME MODEL PROVIDER; do
+    if [[ "$NAME" == *"Critic"* ]]; then
+        if [ "$MODEL" = "$EXPECTED_MODEL" ] && [ "$PROVIDER" = "$EXPECTED_PROVIDER" ]; then
+            echo "  ⚠ WARNING: $NAME uses SAME model as reviewer ($MODEL via $PROVIDER)"
+            echo "      Cross-model critic defeated! Critic should use different model."
+            MODEL_MISMATCH=1
+        elif [ "$MODEL" = "$EXPECTED_CRITIC_MODEL" ] && [ "$PROVIDER" = "$EXPECTED_CRITIC_PROVIDER" ]; then
+            echo "  ✓ $NAME: correctly uses critic model ($MODEL via $PROVIDER)"
+        else
+            echo "  ? $NAME: unexpected model ($MODEL via $PROVIDER)"
+        fi
+    else
+        if [ "$MODEL" = "$EXPECTED_MODEL" ] && [ "$PROVIDER" = "$EXPECTED_PROVIDER" ]; then
+            echo "  ✓ $NAME: correctly uses review model ($MODEL via $PROVIDER)"
+        else
+            echo "  ? $NAME: unexpected model ($MODEL via $PROVIDER)"
+        fi
+    fi
+done
+
+# Check if any critic matched reviewer (warning only, not fail)
+CRITIC_SAME_AS_REVIEWER=$(hermes cron list --json | jq -r '.[] | select(.name | test("Critic")) | select(.model.model == "'"$EXPECTED_MODEL"'" and .model.provider == "'"$EXPECTED_PROVIDER"'") | .name')
+if [ -n "$CRITIC_SAME_AS_REVIEWER" ]; then
+    echo ""
+    echo "  ⚠ WARNING: Cross-model critic defeated!"
+    echo "  The following critic(s) use SAME model as reviewer:"
+    echo "  $CRITIC_SAME_AS_REVIEWER"
+    echo "  This defeats the purpose of cross-model criticism."
+    echo "  Expected critic model: $EXPECTED_CRITIC_MODEL via $EXPECTED_CRITIC_PROVIDER"
+    echo ""
+    echo "  (Warning only - not failing deployment)"
+else
+    echo ""
+    echo "  ✓ Cross-model critic verified: critics use different model from reviewers"
+fi
+
+# 7. Test-run each job (dry run - just validate prompt renders)
+echo "7. Testing prompt rendering (dry run)..."
 for JOB in "Personality Maturation Review" "Personality Change Critic" "Autonomy Maturation Review" "Autonomy Change Critic"; do
     JOB_ID=$(hermes cron list --json | jq -r ".[] | select(.name == \"$JOB\") | .id")
     if [ -n "$JOB_ID" ]; then

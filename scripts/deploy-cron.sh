@@ -44,17 +44,35 @@ AUTONOMY_CRITIC_LOG_FILE="$(resolve_identity autonomy-critic-log.md)"
 
 MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
 PROVIDER="openrouter"
+CRITIC_MODEL="anthropic/claude-sonnet-4"
+CRITIC_PROVIDER="anthropic"
 
 # Read config
 CRON_CONFIG="$REPO_ROOT/config/cron-schedules.yaml"
 MODEL_PINNING="$REPO_ROOT/config/model-pinning.yaml"
 STABILITY_LIMITS="$REPO_ROOT/config/stability-limits.yaml"
 
+# Load model pinning config (supports critic_model/critic_provider for cross-model critic)
+if [ -f "$MODEL_PINNING" ]; then
+    MODEL=$(jq -r '.model // "nvidia/nemotron-3-ultra-550b-a55b:free"' "$MODEL_PINNING")
+    PROVIDER=$(jq -r '.provider // "openrouter"' "$MODEL_PINNING")
+    CRITIC_MODEL=$(jq -r '.critic_model // .model // "anthropic/claude-sonnet-4"' "$MODEL_PINNING")
+    CRITIC_PROVIDER=$(jq -r '.critic_provider // .provider // "anthropic"' "$MODEL_PINNING")
+else
+    MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
+    PROVIDER="openrouter"
+    CRITIC_MODEL="anthropic/claude-sonnet-4"
+    CRITIC_PROVIDER="anthropic"
+fi
+
 echo "Deploying personality pipeline for: $AGENT_NAME"
 echo "Memory dir: $MEMORY_DIR"
 echo "Identity file: $IDENTITY_FILE"
 echo "User profile: $USER_PROFILE_FILE"
 echo "Runtime: $RUNTIME"
+echo ""
+echo "Review model: $MODEL via $PROVIDER"
+echo "Critic model: $CRITIC_MODEL via $CRITIC_PROVIDER"
 
 # The snapshot repo is what makes the diff cap possible: diff-cap.py needs a
 # baseline commit to measure against and restore from.
@@ -111,7 +129,14 @@ deploy_cron() {
     local prompt_json
     prompt_json="$(printf '%s' "$prompt" | jq -Rs .)"
     local model_json
-    model_json="$(jq -c -n --arg model "$MODEL" --arg provider "$PROVIDER" '{model: $model, provider: $provider}')"
+    # Use critic model if this is a critic job (name contains "Critic")
+    local job_model="$MODEL"
+    local job_provider="$PROVIDER"
+    if [[ "$name" == *"Critic"* ]]; then
+        job_model="$CRITIC_MODEL"
+        job_provider="$CRITIC_PROVIDER"
+    fi
+    model_json="$(jq -c -n --arg model "$job_model" --arg provider "$job_provider" '{model: $model, provider: $provider}')"
 
     # Create cron job
     cronjob action=create \
@@ -180,5 +205,6 @@ echo "All 4 cron jobs deployed!"
 echo ""
 echo "Next steps:"
 echo "  1. Verify: ./scripts/verify-deployment.sh"
-echo "  2. Model already pinned to: $MODEL via $PROVIDER"
-echo "  3. Check logs: hermes cron list | grep -E '(Personality|Autonomy)'"
+echo "  2. Review model: $MODEL via $PROVIDER"
+echo "  3. Critic model: $CRITIC_MODEL via $CRITIC_PROVIDER"
+echo "  4. Check logs: hermes cron list | grep -E '(Personality|Autonomy)'"

@@ -5,8 +5,14 @@
 # Pin these on ALL 4 cron jobs via:
 # cronjob action=update job_id=<ID> model='{"model": "...", "provider": "..."}'
 
+# Review model (used by Personality/Autonomy Review)
 model: "nvidia/nemotron-3-ultra-550b-a55b:free"
 provider: "openrouter"
+
+# Critic model (used by Personality/Autonomy Critic) - SHOULD DIFFER from review
+# Cross-model critic: different model catches errors the reviewer misses
+critic_model: "anthropic/claude-sonnet-4"
+critic_provider: "anthropic"
 
 # Alternative models (update both model + provider together):
 # model: "anthropic/claude-sonnet-4"
