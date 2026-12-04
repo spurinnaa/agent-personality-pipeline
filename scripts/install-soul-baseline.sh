@@ -6,7 +6,7 @@
 # protected section, the check would prove nothing.
 #
 # Usage:
-#   sudo ./scripts/install-soul-baseline.sh                       # pins artifacts/soul-template.md
+#   sudo ./scripts/install-soul-baseline.sh                       # pins baseline from identity-paths.yaml
 #   sudo ./scripts/install-soul-baseline.sh /path/to/SOUL.md      # pins a live soul file
 #
 # After installing, verify with:
@@ -15,7 +15,17 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOUL="${1:-$REPO_ROOT/artifacts/soul-template.md}"
+IDENTITY_PATHS_CONFIG="$REPO_ROOT/config/identity-paths.yaml"
+
+# Load baseline path from config (default to artifacts/soul-template.md)
+if [ -f "$IDENTITY_PATHS_CONFIG" ]; then
+    BASELINE_SOUL_REL=$(jq -r '.baseline_soul_path // "artifacts/soul-template.md"' "$IDENTITY_PATHS_CONFIG")
+else
+    BASELINE_SOUL_REL="artifacts/soul-template.md"
+fi
+
+DEFAULT_SOUL="$REPO_ROOT/$BASELINE_SOUL_REL"
+SOUL="${1:-$DEFAULT_SOUL}"
 CHECKER="$REPO_ROOT/scripts/soul-integrity-check.py"
 
 # Outside the repository, and outside the agent's home: the agent runs as a

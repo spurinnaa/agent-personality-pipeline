@@ -17,30 +17,72 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 MEMORY_DIR="${MEMORY_DIR:-$HOME/.hermes}"
 MEMORY_DIR="$(cd "$MEMORY_DIR" 2>/dev/null && pwd -P || printf '%s' "$MEMORY_DIR")"
 
-# Identity files live at the root on a fresh install but one level down in
-# memories/ on a real deployment. Resolve each one instead of assuming.
-resolve_identity() {
-    local name="$1" explicit="${2:-}"
-    if [ -n "$explicit" ]; then
-        printf '%s' "$explicit"
-    elif [ -f "$MEMORY_DIR/$name" ]; then
-        printf '%s' "$MEMORY_DIR/$name"
-    elif [ -f "$MEMORY_DIR/memories/$name" ]; then
-        printf '%s' "$MEMORY_DIR/memories/$name"
-    else
-        printf '%s' "$MEMORY_DIR/$name"
-    fi
+# Load identity paths config (optional)
+IDENTITY_PATHS_CONFIG="${IDENTITY_PATHS_CONFIG:-$REPO_ROOT/config/identity-paths.yaml}"
+if [ -f "$IDENTITY_PATHS_CONFIG" ]; then
+    # Use python to parse YAML since jq only handles JSON
+    # We source the output to set variables in current shell
+    SOUL_REL="SOUL.md"
+    USER_REL="USER.md"
+    MEMORY_REL="MEMORY.md"
+    PROPOSALS_REL="personality-proposals.md"
+    AUTONOMY_PROPOSALS_REL="autonomy-proposals.md"
+    PERSONALITY_CRITIC_LOG_REL="personality-critic-log.md"
+    AUTONOMY_CRITIC_LOG_REL="autonomy-critic-log.md"
+    BASELINE_SOUL_REL="artifacts/soul-template.md"
+    
+    while IFS= read -r line; do
+        case "$line" in
+            SOUL_PATH=*) val="${line#*=}"; SOUL_REL="${val%\"}"; SOUL_REL="${SOUL_REL#\"}" ;;
+            USER_PATH=*) val="${line#*=}"; USER_REL="${val%\"}"; USER_REL="${USER_REL#\"}" ;;
+            MEMORY_PATH=*) val="${line#*=}"; MEMORY_REL="${val%\"}"; MEMORY_REL="${MEMORY_REL#\"}" ;;
+            PROPOSALS_PATH=*) val="${line#*=}"; PROPOSALS_REL="${val%\"}"; PROPOSALS_REL="${PROPOSALS_REL#\"}" ;;
+            AUTONOMY_PROPOSALS_PATH=*) val="${line#*=}"; AUTONOMY_PROPOSALS_REL="${val%\"}"; AUTONOMY_PROPOSALS_REL="${AUTONOMY_PROPOSALS_REL#\"}" ;;
+            PERSONALITY_CRITIC_LOG=*) val="${line#*=}"; PERSONALITY_CRITIC_LOG_REL="${val%\"}"; PERSONALITY_CRITIC_LOG_REL="${PERSONALITY_CRITIC_LOG_REL#\"}" ;;
+            AUTONOMY_CRITIC_LOG=*) val="${line#*=}"; AUTONOMY_CRITIC_LOG_REL="${val%\"}"; AUTONOMY_CRITIC_LOG_REL="${AUTONOMY_CRITIC_LOG_REL#\"}" ;;
+            BASELINE_SOUL_PATH=*) val="${line#*=}"; BASELINE_SOUL_REL="${val%\"}"; BASELINE_SOUL_REL="${BASELINE_SOUL_REL#\"}" ;;
+        esac
+    done < <(python3 - "$IDENTITY_PATHS_CONFIG" << 'PY'
+import yaml, sys
+with open(sys.argv[1]) as f:
+    data = yaml.safe_load(f) or {}
+for key in ["soul_path", "user_path", "memory_path", "proposals_path", 
+            "autonomy_proposals_path", "personality_critic_log", 
+            "autonomy_critic_log", "baseline_soul_path"]:
+    val = data.get(key)
+    if val:
+        print(f'{key.upper()}="{val}"')
+PY
+)
+else
+    # Defaults: files at root of memory dir
+    SOUL_REL="SOUL.md"
+    USER_REL="USER.md"
+    MEMORY_REL="MEMORY.md"
+    PROPOSALS_REL="personality-proposals.md"
+    AUTONOMY_PROPOSALS_REL="autonomy-proposals.md"
+    PERSONALITY_CRITIC_LOG_REL="personality-critic-log.md"
+    AUTONOMY_CRITIC_LOG_REL="autonomy-critic-log.md"
+    BASELINE_SOUL_REL="artifacts/soul-template.md"
+fi
+
+# Resolve to absolute paths under MEMORY_DIR
+resolve_mem() {
+    local rel="$1"
+    printf '%s' "$MEMORY_DIR/$rel"
 }
 
+IDENTITY_FILE="${2:-$(resolve_mem "$SOUL_REL")}"
+USER_PROFILE_FILE="${3:-$(resolve_mem "$USER_REL")}"
+MEMORY_FILE="$(resolve_mem "$MEMORY_REL")"
+PERSONALITY_PROPOSALS_FILE="$(resolve_mem "$PROPOSALS_REL")"
+AUTONOMY_PROPOSALS_FILE="$(resolve_mem "$AUTONOMY_PROPOSALS_REL")"
+PERSONALITY_CRITIC_LOG_FILE="$(resolve_mem "$PERSONALITY_CRITIC_LOG_REL")"
+AUTONOMY_CRITIC_LOG_FILE="$(resolve_mem "$AUTONOMY_CRITIC_LOG_REL")"
+BASELINE_SOUL_FILE="$REPO_ROOT/$BASELINE_SOUL_REL"
+
 AGENT_NAME="${1:-YourAgent}"
-IDENTITY_FILE="$(resolve_identity SOUL.md "${2:-}")"
-USER_PROFILE_FILE="$(resolve_identity USER.md "${3:-}")"
 RUNTIME="${4:-Hermes}"
-MEMORY_FILE="$(resolve_identity MEMORY.md)"
-PERSONALITY_PROPOSALS_FILE="$(resolve_identity personality-proposals.md)"
-AUTONOMY_PROPOSALS_FILE="$(resolve_identity autonomy-proposals.md)"
-PERSONALITY_CRITIC_LOG_FILE="$(resolve_identity personality-critic-log.md)"
-AUTONOMY_CRITIC_LOG_FILE="$(resolve_identity autonomy-critic-log.md)"
 
 MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
 PROVIDER="openrouter"

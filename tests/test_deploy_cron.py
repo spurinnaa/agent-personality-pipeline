@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import stat
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -56,10 +57,13 @@ class DeployTestCase(unittest.TestCase):
         for name in IDENTITY_FILES:
             (self.memory / name).write_text(f"# {name}\n", encoding="utf-8")
 
-    def deploy(self, *args: str, cwd: Path | None = None):
+    def deploy(self, *args: str, cwd: Path | None = None, env_overrides: dict | None = None):
         env = git_env()
         env["PATH"] = f"{self.bin}{os.pathsep}{env.get('PATH', '')}"
         env["MEMORY_DIR"] = str(self.memory)
+        # Allow test to inject identity paths config
+        if env_overrides:
+            env.update(env_overrides)
         return subprocess.run(
             [str(DEPLOY_CRON), *args],
             capture_output=True,
@@ -153,7 +157,10 @@ class FailsLoudlyOnUnsafeMemoryDir(DeployTestCase):
 
 
 class ResolvesIdentityFilesUnderMemories(DeployTestCase):
-    """A real deployment keeps the loaded copies in memories/, not at the root."""
+    """A real deployment keeps the loaded copies in memories/, not at the root.
+    
+    This is configured via config/identity-paths.yaml with soul_path: "memories/SOUL.md" etc.
+    """
 
     def setUp(self) -> None:
         super().setUp()
@@ -163,15 +170,27 @@ class ResolvesIdentityFilesUnderMemories(DeployTestCase):
             src = self.memory / name
             if src.exists():
                 src.rename(sub / name)
+        # Create identity-paths.yaml config in a temp location
+        self.identity_config = self.root / "identity-paths.yaml"
+        self.identity_config.write_text(textwrap.dedent("""
+            soul_path: "memories/SOUL.md"
+            user_path: "memories/USER.md"
+            memory_path: "memories/MEMORY.md"
+            proposals_path: "personality-proposals.md"
+            autonomy_proposals_path: "autonomy-proposals.md"
+            personality_critic_log: "personality-critic-log.md"
+            autonomy_critic_log: "autonomy-critic-log.md"
+            baseline_soul_path: "artifacts/soul-template.md"
+        """).strip(), encoding="utf-8")
 
     def test_identity_paths_point_at_memories(self):
-        proc = self.deploy("Lucy")
+        proc = self.deploy("Lucy", env_overrides={"IDENTITY_PATHS_CONFIG": str(self.identity_config)})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(f"Identity file: {self.memory}/memories/SOUL.md", proc.stdout)
         self.assertIn(f"User profile: {self.memory}/memories/USER.md", proc.stdout)
 
     def test_no_prompt_names_a_nonexistent_identity_file(self):
-        proc = self.deploy("Lucy")
+        proc = self.deploy("Lucy", env_overrides={"IDENTITY_PATHS_CONFIG": str(self.identity_config)})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         joined = "\n".join(self.invocations())
         for name in ("SOUL.md", "USER.md", "MEMORY.md"):

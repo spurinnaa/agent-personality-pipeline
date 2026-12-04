@@ -1,0 +1,30 @@
+# Identity File Paths Configuration
+# Copy to identity-paths.yaml and customize for your deployment
+#
+# The pipeline needs to know where SOUL.md, USER.md, MEMORY.md etc. live.
+# On a fresh install they sit at the root of the memory dir.
+# On a real deployment they're often under memories/.
+# This config lets you set the paths once and have all jobs use them.
+
+# Default: files at root of memory dir (MEMORY_DIR)
+# soul_path: "SOUL.md"
+# user_path: "USER.md"
+# memory_path: "MEMORY.md"
+# proposals_path: "personality-proposals.md"
+# autonomy_proposals_path: "autonomy-proposals.md"
+# personality_critic_log: "personality-critic-log.md"
+# autonomy_critic_log: "autonomy-critic-log.md"
+
+# Alternative: files under memories/ (real deployment layout)
+# soul_path: "memories/SOUL.md"
+# user_path: "memories/USER.md"
+# memory_path: "memories/MEMORY.md"
+# proposals_path: "personality-proposals.md"  # these stay at root
+# autonomy_proposals_path: "autonomy-proposals.md"
+# personality_critic_log: "personality-critic-log.md"
+# autonomy_critic_log: "autonomy-critic-log.md"
+
+# Baseline template for Day 11 integrity check (install-soul-baseline.sh)
+# This is the canonical SOUL.md that the critic is allowed to edit.
+# The live file may be at a different path (e.g., memories/SOUL.md).
+# baseline_soul_path: "artifacts/soul-template.md"  # relative to REPO_ROOT
