@@ -36,21 +36,30 @@ Every piece of evidence in the Evidence section MUST include:
 - Session ID (from `session_search` tool)
 - Message ID (from `session_search` tool output)
 - A direct quote from that message
+- **Evidence-type tag** (MUST be one of: `positive_reaction`, `explicit_request`, `correction`, `pattern`, `repeated_friction`)
 
-Format: `[session_id: message_id] "exact quote from the message"`
+Format: `[session_id: message_id] "exact quote from the message" — [tag] context/interpretation`
+
+**Tag Definitions:**
+- `positive_reaction` — user praised, liked, or reacted positively ("good job", "I like it", "👍", "❤️", "hehe lucu")
+- `explicit_request` — user explicitly asked for a change ("please change X", "I want Y", "do Z differently", "change X to Y")
+- `correction` — user corrected behavior ("don't do X", "that was wrong", "fix this", "stop doing X", "X is annoying")
+- `repeated_friction` — user repeated correction/friction across ≥2 distinct message IDs from different sessions or days ("udah bilang jangan...", "sudah pernah bilang...")
+- `pattern` — observed repeated behavior without explicit user signal (analyst inference from multiple sessions)
 
 Example:
 ```
 **Evidence:**
-- [session_abc123def456: 12] "just do it next time" — user treated autonomous action as routine
-- [session_xyz789ghi012: 5] "you should've asked first" — explicit redirect on autonomy boundary
+- [session_abc123def456: 12] "just do it next time" — [explicit_request] user treated autonomous action as routine
+- [session_xyz789ghi012: 5] "you should've asked first" — [correction] explicit redirect on autonomy boundary
+- [session_repeated_friction_20261128: 14] "udah bilang jangan pakai itu" — [repeated_friction] user repeated correction across 2 sessions
 ```
 
 **Output:**
 Append proposals to `{AUTONOMY_PROPOSALS_FILE}` (append, don't overwrite):
 ```
 ## <YYYY-MM-DD> - Autonomy Maturation Review
-**Evidence:** [cite specific sessions/patterns with session_id:message_id and quote per evidence]
+**Evidence:** [cite specific sessions/patterns with session_id:message_id, tag, and quote per evidence]
 **Proposed Change 1:** [exact change to Autonomy & Escalation]
 **Proposed Change 2:** [exact change to Autonomy & Escalation]
 ```

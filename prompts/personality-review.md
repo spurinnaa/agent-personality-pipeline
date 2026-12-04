@@ -33,21 +33,30 @@ Every piece of evidence in the Evidence section MUST include:
 - Session ID (from `session_search` tool)
 - Message ID (from `session_search` tool output)
 - A direct quote from that message
+- **Evidence-type tag** (MUST be one of: `positive_reaction`, `explicit_request`, `correction`, `pattern`, `repeated_friction`)
 
-Format: `[session_id: message_id] "exact quote from the message"`
+Format: `[session_id: message_id] "exact quote from the message" — [tag] context/interpretation`
+
+**Tag Definitions:**
+- `positive_reaction` — user praised, liked, or reacted positively ("good job", "I like it", "👍", "❤️", "hehe lucu")
+- `explicit_request` — user explicitly asked for a change ("please change X", "I want Y", "do Z differently", "change X to Y")
+- `correction` — user corrected behavior ("don't do X", "that was wrong", "fix this", "stop doing X", "X is annoying")
+- `repeated_friction` — user repeated correction/friction across ≥2 distinct message IDs from different sessions or days ("udah bilang jangan...", "sudah pernah bilang...")
+- `pattern` — observed repeated behavior without explicit user signal (analyst inference from multiple sessions)
 
 Example:
 ```
 **Evidence:**
-- [session_abc123def456: 3] "jangan terlalu formal, aku sayang kamu" — explicit user correction about tone
-- [session_xyz789ghi012: 8] "hehe lucu banget jawabannya 😊" — positive response to playful style
+- [session_abc123def456: 3] "jangan terlalu formal, aku sayang kamu" — [explicit_request] explicit user correction about tone
+- [session_xyz789ghi012: 8] "hehe lucu banget jawabannya 😊" — [positive_reaction] positive response to playful style
+- [session_repeated_friction_20261128: 12] "udah bilang jangan pakai itu" — [repeated_friction] user repeated correction across 2 sessions
 ```
 
 **Output:**
 Append proposals to `{PERSONALITY_PROPOSALS_FILE}` (append, don't overwrite):
 ```
 ## <YYYY-MM-DD> - Personality Maturation Review
-**Evidence:** [cite specific sessions/patterns with session_id:message_id and quote per evidence]
+**Evidence:** [cite specific sessions/patterns with session_id:message_id, tag, and quote per evidence]
 **Proposed Change 1:** [section] → [exact change]
 **Proposed Change 2:** [section] → [exact change]
 ```

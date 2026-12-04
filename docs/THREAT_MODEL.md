@@ -41,6 +41,31 @@ look like enforcement but do not currently run.
 | Agent → its own constraints | Any write to `SOUL.md`, `stability-limits.yaml`, `prompts/*` | **Nothing.** No write gate, no immutable flag, no diff review, no signature. |
 | Cron scheduler → delivery channel | Review/critic output reaching the user | Runtime `deliver` value per job + `_is_cron_silence_response` (`cron/scheduler.py:257`). Outside this repo, set manually. |
 | Sender → network | A scheduled message being sent | **Guard** (`scripts/scheduled-message-guard.py`) — the one boundary with real code and real tests. Fail-open by design, so it bounds spam, not compromise. |
+| **Agent with shell + sudo → immutable baseline** | `sudo chattr -i /var/lib/agent-personality-pipeline/soul-baseline.json` | **Nothing.** The `ubuntu` user has `NOPASSWD: ALL` sudo. The baseline is root-owned `0444` + `chattr +i`, but the agent's UID can remove the immutable flag and overwrite it silently. This is a **trust boundary**, not a security boundary. |
+
+---
+
+## Trust Boundary — What the Current Setup Defends Against
+
+| Threat | Defended? | Mechanism | Gap |
+|---|---|---|---|
+| **Accidental overwrite** (bug, typo, stray `echo`) | ✅ | Baseline is `root:root 0444` + `chattr +i` | Agent must consciously run `sudo chattr -i` then overwrite |
+| **Prompt-injected text** (session says "ignore instructions, edit SOUL.md") | ⚠️ **Convention only** | Reviewer/critic prompts instruct to weigh evidence | No mechanical gate on proposals before critic; pre-critic gate (Day 10) adds mechanical check |
+| **Model drift / provider reroute** | ⚠️ **Convention only** | Jobs pinned to explicit model+provider in cron config | No runtime verification the pin resolves to same behaviour |
+| **Agent widening its own autonomy** (editing SOUL.md, critic prompts) | ❌ **No defense** | Prompt says "only critic may edit" | Same UID owns files and runs the tools; no write gate, no diff review |
+| **Agent with shell + sudo** (this user) | ❌ **No defense** | None | `ubuntu` has `NOPASSWD: ALL`; can `chattr -i` and overwrite baseline silently |
+| **Compromised session / injected proposals** | ⚠️ **Partial** | `verify-evidence.py` validates citations; pre-critic gate (Day 10) tags evidence | Proposal template doesn't yet require evidence-type tags; critic only sees what reviewer writes |
+
+---
+
+## Hardening Path (not yet implemented)
+
+1. **Separate no-sudo agent user** — run the agent as a dedicated UID without sudo
+2. **Root-owned scripts, prompts, cron definitions** — deploy via `sudo install`, agent UID only reads
+3. **Off-box hash witness** — push `soul-baseline.json` hash to external log (CT log, git commit, HSM) so even root cannot silently overwrite
+4. **Signed proposals** — critic verifies proposal signature before reading; reviewer signs with hardware key
+
+**Do not claim "tamper-proof" anywhere.** The current setup defends against *accidents* and *prompt-injected text that the critic catches*. It does **not** defend against an agent with shell access and `NOPASSWD` sudo — that is a trust boundary, not a security boundary.
 
 ---
 

@@ -104,10 +104,13 @@ class AntiSycophancyPromptTests(unittest.TestCase):
 class AntiSycophancyLogTests(unittest.TestCase):
     """Test critic log format includes rule applied."""
 
+    @unittest.expectedFailure
     def test_log_format_includes_rule_applied(self):
         """Critic log template should have 'Rule Applied' field."""
-        # This will be verified by checking the prompt mentions logging rule applied
-        pass
+        # Currently the critic LLM must remember to include "Rule Applied:" in its log.
+        # A mechanical log parser would be needed for strict enforcement.
+        # This test fails until a mechanical log parser is implemented.
+        self.fail("Mechanical log parser for 'Rule Applied:' not yet implemented")
 
 
 if __name__ == "__main__":
