@@ -26,6 +26,7 @@ import argparse
 import json
 import re
 import sys
+import difflib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -47,6 +48,10 @@ DEFAULTS = {
         "sore", "malam",
     ],
     "max_opener_words": 2,
+    # Fuzzy repeat detection (opt-in). 0.0 = disabled (exact match only).
+    # Values 0.0-1.0: similarity threshold for fuzzy matching of full text
+    # and opener. Uses difflib.SequenceMatcher ratio (token-aware).
+    "fuzzy_threshold": 0.0,
 }
 
 
@@ -135,6 +140,22 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def similarity(a: str, b: str) -> float:
+    """Return similarity ratio between two strings using SequenceMatcher.
+    
+    Uses token-aware comparison (split on whitespace) for better handling
+    of mixed Indonesian/English text where word order may vary.
+    """
+    if not a or not b:
+        return 0.0
+    # Token-based similarity: split on whitespace, compare as sequences
+    a_tokens = a.split()
+    b_tokens = b.split()
+    if not a_tokens or not b_tokens:
+        return 0.0
+    return difflib.SequenceMatcher(None, a_tokens, b_tokens).ratio()
+
+
 def opener(text: str, max_words: int) -> str:
     words = normalize(text).split()
     return " ".join(words[:max_words])
@@ -207,7 +228,10 @@ def check(
     recent = [e for e in entries if e.direction == "out" and e.ts >= window_start]
     cand_key = normalize(candidate)
     cand_open = opener(candidate, cfg["max_opener_words"])
+    fuzzy_threshold = cfg.get("fuzzy_threshold", 0.0)
+    
     for entry in recent:
+        # Exact match checks (always run)
         if normalize(entry.text) == cand_key:
             verdict.blockers.append(
                 f"identical to a message already sent {entry.ts:%Y-%m-%d %H:%M} UTC"
@@ -219,6 +243,26 @@ def check(
                 f'("{cand_open}") — {cfg["repeat_window_days"]}-day repeat window'
             )
             break
+        
+        # Fuzzy match checks (only when threshold > 0)
+        if fuzzy_threshold > 0.0:
+            # Fuzzy full-text match
+            entry_norm = normalize(entry.text)
+            if similarity(cand_key, entry_norm) >= fuzzy_threshold:
+                verdict.blockers.append(
+                    f"fuzzy match ({similarity(cand_key, entry_norm):.0%}) to message sent {entry.ts:%Y-%m-%d %H:%M} UTC "
+                    f"(threshold {fuzzy_threshold:.0%})"
+                )
+                break
+            # Fuzzy opener match
+            entry_open = opener(entry.text, cfg["max_opener_words"])
+            if similarity(cand_open, entry_open) >= fuzzy_threshold:
+                verdict.blockers.append(
+                    f"fuzzy opener match ({similarity(cand_open, entry_open):.0%}) to {entry.ts:%Y-%m-%d %H:%M} UTC "
+                    f'("{entry_open}") — {cfg["repeat_window_days"]}-day repeat window '
+                    f"(threshold {fuzzy_threshold:.0%})"
+                )
+                break
 
     if is_bare_opener(candidate, cfg):
         verdict.blockers.append(

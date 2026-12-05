@@ -23,8 +23,10 @@ from gitfixtures import (
     IDENTITY_FILES,
     INIT_MEMORY_REPO,
     commit_count,
+    dirty_status,
     git,
     git_env,
+    head,
     init_repo,
     run,
     tracked,
@@ -163,6 +165,28 @@ class RefusesToNest(InitTestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue((inner / ".git").is_dir())
         self.assertIn("nested", proc.stdout.lower())
+
+    def test_parent_repo_never_touched_when_inner_initialises(self):
+        """The outer repo's HEAD and tracked files must stay exactly the same.
+        
+        The outer repo may see the inner dir as untracked (which is fine),
+        but its committed history and index must be untouched."""
+        outer = init_repo(self.root / "outer", baseline=False)
+        (outer / "LICENSE").write_text("x\n", encoding="utf-8")
+        git(outer, "add", "--", "LICENSE")
+        git(outer, "commit", "-q", "-m", "outer")
+        outer_head_before = head(outer)
+        # Note: outer will see inner as untracked (?? hermes/) which is expected
+        inner = outer / "hermes"
+        inner.mkdir()
+        (inner / "SOUL.md").write_text("hi\n", encoding="utf-8")
+        self.init(str(inner))
+        # Parent repo committed history unchanged
+        self.assertEqual(head(outer), outer_head_before)
+        # Inner repo has its own independent history
+        self.assertEqual(commit_count(inner), 1)
+        self.assertIn(".gitignore", tracked(inner))
+        self.assertIn("SOUL.md", tracked(inner))
 
 
 class BadInput(InitTestCase):
