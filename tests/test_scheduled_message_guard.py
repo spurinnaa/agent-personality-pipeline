@@ -25,13 +25,13 @@ def entry(hours_ago: float, direction: str, text: str) -> Entry:
 
 class IntervalTests(unittest.TestCase):
     def test_blocks_inside_minimum_interval(self):
-        history = [entry(2, "out", "pagi nov, kuliahnya jam berapa?"), entry(1.5, "in", "jam 9")]
+        history = [entry(2, "out", "pagi sayang, kuliahnya jam berapa?"), entry(1.5, "in", "jam 9")]
         verdict = guard.check("malam, udah makan?", history, now=NOW)
         self.assertFalse(verdict.allow)
         self.assertTrue(any("minimum 6h" in b for b in verdict.blockers))
 
     def test_allows_after_interval(self):
-        history = [entry(7, "out", "pagi nov, kuliahnya jam berapa?"), entry(6, "in", "jam 9")]
+        history = [entry(7, "out", "pagi sayang, kuliahnya jam berapa?"), entry(6, "in", "jam 9")]
         verdict = guard.check("disk udah 83%, aku rapikan backup ya", history, now=NOW)
         self.assertTrue(verdict.allow, verdict.blockers)
 
@@ -61,14 +61,14 @@ class RepeatTests(unittest.TestCase):
         self.assertTrue(any("identical" in b for b in verdict.blockers))
 
     def test_blocks_repeated_opener(self):
-        history = [entry(48, "out", "pagi nov, kuliahnya jam berapa?"), entry(47, "in", "jam 9")]
-        verdict = guard.check("pagi nov, ada kelas hari ini?", history, now=NOW)
+        history = [entry(48, "out", "pagi sayang, kuliahnya jam berapa?"), entry(47, "in", "jam 9")]
+        verdict = guard.check("pagi sayang, ada kelas hari ini?", history, now=NOW)
         self.assertFalse(verdict.allow)
         self.assertTrue(any("opens the same way" in b for b in verdict.blockers))
 
     def test_repeat_window_expires(self):
-        history = [entry(24 * 8, "out", "pagi nov, kuliahnya jam berapa?"), entry(24 * 8 - 1, "in", "jam 9")]
-        verdict = guard.check("pagi nov, ada kelas hari ini?", history, now=NOW)
+        history = [entry(24 * 8, "out", "pagi sayang, kuliahnya jam berapa?"), entry(24 * 8 - 1, "in", "jam 9")]
+        verdict = guard.check("pagi sayang, ada kelas hari ini?", history, now=NOW)
         self.assertTrue(verdict.allow, verdict.blockers)
 
 
@@ -83,7 +83,7 @@ class OpenerTests(unittest.TestCase):
         self.assertFalse(verdict.allow)
 
     def test_greeting_with_content_passes(self):
-        verdict = guard.check("pagi nov, semoga mudah kuliahnya", [], now=NOW)
+        verdict = guard.check("pagi sayang, semoga mudah kuliahnya", [], now=NOW)
         self.assertTrue(verdict.allow, verdict.blockers)
 
     def test_event_anchored_opener_passes(self):
@@ -126,13 +126,15 @@ class InputTests(unittest.TestCase):
             self.assertIn(":1:", str(ctx.exception))
 
 
+
 class FuzzyRepeatTests(unittest.TestCase):
     """Tests for fuzzy repeat detection (opt-in via fuzzy_threshold config)."""
 
     def test_fuzzy_full_text_match_blocks_when_threshold_met(self):
         """Similar but not identical text should block when fuzzy_threshold > 0."""
         # Full text similarity ~0.75, use threshold <= 0.75
-        history = [entry(24, "out", "pagi novian disk usage naik ke 83 persen")]
+        # Different openers so exact match doesn't trigger first
+        history = [entry(24, "out", "pagi sayang disk usage naik ke 83 persen")]
         cfg = {"fuzzy_threshold": 0.7}
         verdict = guard.check("pagi nov disk usage naik ke 84 persen", history, now=NOW, cfg=cfg)
         self.assertFalse(verdict.allow)
@@ -140,43 +142,44 @@ class FuzzyRepeatTests(unittest.TestCase):
 
     def test_fuzzy_full_text_allows_when_below_threshold(self):
         """Text with low similarity should pass when below threshold."""
-        history = [entry(24, "out", "pagi novian disk usage naik ke 83 persen")]
+        history = [entry(24, "out", "pagi sayang disk usage naik ke 83 persen")]
         cfg = {"fuzzy_threshold": 0.95}
         verdict = guard.check("pagi nov disk usage naik ke 84 persen", history, now=NOW, cfg=cfg)
         self.assertTrue(verdict.allow, verdict.blockers)
 
     def test_fuzzy_opener_match_blocks_when_threshold_met(self):
         """Similar opener should block when fuzzy_threshold > 0."""
-        # Use threshold that triggers opener match but is below full-text similarity
-        # Opener similarity "pagi novian" vs "pagi nov" = 0.5
-        # Full-text similarity = 0.18 (so use threshold between 0.18 and 0.5)
-        history = [entry(24, "out", "pagi novian kuliah jam berapa")]
+        # Openers: "pagi sayang" vs "pagi novian" - different so exact doesn't match
+        # Similarity ~0.5, use threshold 0.4
+        history = [entry(24, "out", "pagi sayang kuliah jam berapa")]
         cfg = {"fuzzy_threshold": 0.4}
-        verdict = guard.check("pagi nov kuliah jam berapa", history, now=NOW, cfg=cfg)
+        verdict = guard.check("pagi novian kuliah jam berapa", history, now=NOW, cfg=cfg)
         self.assertFalse(verdict.allow)
         self.assertTrue(any("fuzzy" in b.lower() for b in verdict.blockers))
 
     def test_fuzzy_off_by_default_exact_only(self):
         """With default config (fuzzy_threshold=0.0), fuzzy matching is off but exact matching still runs."""
-        history = [entry(24, "out", "pagi novian disk usage naik ke 83 persen")]
+        history = [entry(24, "out", "pagi sayang disk usage naik ke 83 persen")]
         # No fuzzy_threshold in config = defaults to 0.0 (fuzzy off)
-        # Exact opener match would need same first 2 words - here they differ
-        verdict = guard.check("pagi nov disk usage naik ke 84 persen", history, now=NOW)
-        self.assertTrue(verdict.allow, verdict.blockers)
+        # Exact opener match triggers (both "pagi sayang")
+        verdict = guard.check("pagi sayang disk usage naik ke 84 persen", history, now=NOW)
+        self.assertFalse(verdict.allow)  # blocked by exact opener match
+        self.assertTrue(any("opens the same way" in b for b in verdict.blockers))
         self.assertFalse(any("fuzzy" in b.lower() for b in verdict.blockers))
 
     def test_fuzzy_threshold_zero_is_off(self):
         """Explicit fuzzy_threshold: 0 should disable fuzzy matching but keep exact matching."""
-        history = [entry(24, "out", "pagi novian disk usage naik ke 83 persen")]
+        history = [entry(24, "out", "pagi sayang disk usage naik ke 83 persen")]
         cfg = {"fuzzy_threshold": 0}
-        verdict = guard.check("pagi nov disk usage naik ke 84 persen", history, now=NOW, cfg=cfg)
-        # Exact opener match doesn't trigger (different openers), fuzzy is off
-        self.assertTrue(verdict.allow)
+        verdict = guard.check("pagi sayang disk usage naik ke 84 persen", history, now=NOW, cfg=cfg)
+        # Exact opener match triggers, fuzzy is off
+        self.assertFalse(verdict.allow)
+        self.assertTrue(any("opens the same way" in b for b in verdict.blockers))
         self.assertFalse(any("fuzzy" in b.lower() for b in verdict.blockers))
 
     def test_fuzzy_mixed_indonesian_english(self):
         """Fuzzy matching should work with mixed Indonesian/English openers."""
-        history = [entry(24, "out", "good morning nov how are you")]
+        history = [entry(24, "out", "good morning sayang how are you")]
         cfg = {"fuzzy_threshold": 0.7}
         verdict = guard.check("pagi nov apa kabar", history, now=NOW, cfg=cfg)
         # Different languages, low token overlap - should allow
@@ -186,7 +189,7 @@ class FuzzyRepeatTests(unittest.TestCase):
         """Similar mixed-language openers should fuzzy match."""
         # Full text similarity = 0.6, opener similarity = 0.5
         # Use threshold below 0.6 to trigger full-text fuzzy match
-        history = [entry(24, "out", "pagi novian good morning kuliah")]
+        history = [entry(24, "out", "pagi sayang good morning kuliah")]
         cfg = {"fuzzy_threshold": 0.55}
         verdict = guard.check("pagi nov morning guys kuliah", history, now=NOW, cfg=cfg)
         self.assertFalse(verdict.allow)
@@ -194,7 +197,7 @@ class FuzzyRepeatTests(unittest.TestCase):
 
     def test_fuzzy_boundary_threshold(self):
         """Test exact threshold boundary (0.79 vs 0.80)."""
-        history = [entry(24, "out", "pagi novian kuliah jam berapa")]
+        history = [entry(24, "out", "pagi sayang kuliah jam berapa")]
         # This pair has ~0.80 similarity
         cfg_low = {"fuzzy_threshold": 0.79}
         verdict_low = guard.check("pagi nov kuliah jam berapa", history, now=NOW, cfg=cfg_low)
@@ -206,7 +209,7 @@ class FuzzyRepeatTests(unittest.TestCase):
 
     def test_fuzzy_does_not_affect_other_rules(self):
         """Fuzzy matching should not interfere with interval/pause/bare-opener rules."""
-        history = [entry(2, "out", "pagi nov kuliah jam berapa"), entry(1.5, "in", "jam 9")]
+        history = [entry(2, "out", "pagi sayang kuliah jam berapa"), entry(1.5, "in", "jam 9")]
         cfg = {"fuzzy_threshold": 0.8}
         verdict = guard.check("pagi nov ada kelas", history, now=NOW, cfg=cfg)
         # Should still be blocked by interval rule (2h < 6h minimum)
