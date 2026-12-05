@@ -1,6 +1,8 @@
 #!/bin/bash
 # Deploy all 4 cron jobs for the personality pipeline
 # Usage: ./deploy-cron.sh [AGENT_NAME] [IDENTITY_FILE] [USER_PROFILE_FILE] [RUNTIME]
+#        ./deploy-cron.sh --dry-run [same args...]
+#        ./deploy-cron.sh --only "Personality Change Critic" [same args...]
 #
 # MEMORY_DIR (env, default ~/.hermes) is where the pipeline actually writes.
 # Identity files sit at the root on a fresh install but one level down in
@@ -16,6 +18,23 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 MEMORY_DIR="${MEMORY_DIR:-$HOME/.hermes}"
 MEMORY_DIR="$(cd "$MEMORY_DIR" 2>/dev/null && pwd -P || printf '%s' "$MEMORY_DIR")"
+
+# Parse args
+DRY_RUN=0
+ONLY_JOB=""
+ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) DRY_RUN=1; shift ;;
+        --only)
+            shift
+            ONLY_JOB="$1"
+            shift
+            ;;
+        *) ARGS+=("$1"); shift ;;
+    esac
+done
+set -- "${ARGS[@]}"
 
 # Load identity paths config (optional)
 IDENTITY_PATHS_CONFIG="${IDENTITY_PATHS_CONFIG:-$REPO_ROOT/config/identity-paths.yaml}"
@@ -115,6 +134,7 @@ echo "Runtime: $RUNTIME"
 echo ""
 echo "Review model: $MODEL via $PROVIDER"
 echo "Critic model: $CRITIC_MODEL via $CRITIC_PROVIDER"
+echo ""
 
 # The snapshot repo is what makes the diff cap possible: diff-cap.py needs a
 # baseline commit to measure against and restore from.
@@ -123,22 +143,84 @@ echo "Preparing snapshot repo"
 "$SCRIPT_DIR/init-memory-repo.sh" "$MEMORY_DIR"
 echo ""
 
-# Function to deploy a cron job
-deploy_cron() {
+# Job definitions - name => schedule, prompt_file, deliver, extra_exprs
+declare -A JOB_SCHEDULE
+declare -A JOB_PROMPT_FILE
+declare -A JOB_DELIVER
+declare -A JOB_EXTRA_EXPRS
+
+JOB_SCHEDULE["Personality Maturation Review"]="0 6 * * 0"
+JOB_PROMPT_FILE["Personality Maturation Review"]="$REPO_ROOT/prompts/personality-review.md"
+JOB_DELIVER["Personality Maturation Review"]="local"
+JOB_EXTRA_EXPRS["Personality Maturation Review"]="s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g"
+
+JOB_SCHEDULE["Personality Change Critic"]="0 7 * * 0"
+JOB_PROMPT_FILE["Personality Change Critic"]="$REPO_ROOT/prompts/personality-critic.md"
+JOB_DELIVER["Personality Change Critic"]="origin"
+
+JOB_SCHEDULE["Autonomy Maturation Review"]="0 21 */3 * *"
+JOB_PROMPT_FILE["Autonomy Maturation Review"]="$REPO_ROOT/prompts/autonomy-review.md"
+JOB_DELIVER["Autonomy Maturation Review"]="local"
+JOB_EXTRA_EXPRS["Autonomy Maturation Review"]="s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
+
+JOB_SCHEDULE["Autonomy Change Critic"]="0 22 */3 * *"
+JOB_PROMPT_FILE["Autonomy Change Critic"]="$REPO_ROOT/prompts/autonomy-critic.md"
+JOB_DELIVER["Autonomy Change Critic"]="origin"
+
+# Extra expressions for critic jobs (arrays, not strings)
+JOB_EXTRA_EXPRS_PERSONALITY_CRITIC=(
+    "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g"
+    "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g"
+    "s/{MAX_CHANGES_PER_WEEK}/2/g"
+    "s/{CRITIC_BIAS}/reject/g"
+    "s/{EVIDENCE_THRESHOLD}/repeated/g"
+    "s|{PROTECTED_SECTIONS_LIST}|- Hard Rules\\n- Autonomy \\& Escalation|g"
+    "s|{EDITABLE_SECTIONS_LIST}|- Core Personality\\n- Language Style\\n- How You Talk\\n- Grounded Warmth\\n- Critical Response Rules\\n- Tone Detection \\& Adaptation\\n- Inner State\\n- Self-Reflection|g"
+)
+
+JOB_EXTRA_EXPRS_AUTONOMY_CRITIC=(
+    "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
+    "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g"
+    "s/{MAX_CHANGES_PER_WEEK}/1/g"
+    "s/{CRITIC_BIAS}/reject/g"
+    "s/{EVIDENCE_THRESHOLD}/repeated/g"
+    "s|{PROTECTED_SECTIONS_LIST}|- Always Ask\\n- Hard Rules\\n- Critical Response Rules (safety floors)\\n- approvals.deny\\n- protected paths|g"
+)
+
+# Filter jobs if --only specified
+JOB_NAMES=("Personality Maturation Review" "Personality Change Critic" "Autonomy Maturation Review" "Autonomy Change Critic")
+if [ -n "$ONLY_JOB" ]; then
+    FOUND=0
+    for name in "${JOB_NAMES[@]}"; do
+        if [ "$name" = "$ONLY_JOB" ]; then
+            FOUND=1
+            break
+        fi
+    done
+    if [ "$FOUND" -eq 0 ]; then
+        echo "error: unknown job '$ONLY_JOB'" >&2
+        echo "Valid jobs: ${JOB_NAMES[*]}" >&2
+        exit 1
+    fi
+    JOB_NAMES=("$ONLY_JOB")
+fi
+
+# Find existing job ID by name (read-only parse of table output)
+find_job_id() {
     local name="$1"
-    local schedule="$2"
-    local prompt_file="$3"
-    local deliver="$4"
-    shift 4
+    hermes cron list 2>/dev/null | awk -v name="$name" '
+        /^[[:space:]]*[0-9a-f]{12} \[/ { id=$1 }
+        $1=="Name:" && $2==name { print id; exit }
+    '
+}
+
+# Build the prompt for a job
+build_prompt() {
+    local name="$1"
+    local prompt_file="$2"
+    shift 2
     local -a extra_exprs=("$@")
 
-    echo "Deploying: $name ($schedule)"
-
-    # Build the sed program as an argv array. The previous version passed the
-    # extra expressions as one pre-quoted string and word-split it, so sed
-    # received a literal leading quote and died with "unknown command". The
-    # error was swallowed by `local prompt=$(...)`, which masked the exit
-    # status, so every job was deployed with an empty prompt.
     local -a sed_args=(
         -e "s/{AGENT_NAME}/$AGENT_NAME/g"
         -e "s|{IDENTITY_FILE}|$IDENTITY_FILE|g"
@@ -157,8 +239,6 @@ deploy_cron() {
         done
     fi
 
-    # Two statements, not `local prompt=$(...)`: the assignment form masks the
-    # exit status and would hide a failed substitution again.
     local prompt
     prompt="$(sed "${sed_args[@]}" "$prompt_file")"
 
@@ -167,83 +247,123 @@ deploy_cron() {
         exit 4
     fi
 
-    # Escape for JSON
-    local prompt_json
-    prompt_json="$(printf '%s' "$prompt" | jq -Rs .)"
-    local model_json
-    # Use critic model if this is a critic job (name contains "Critic")
+    printf '%s' "$prompt" | jq -Rs .
+}
+
+# Get model JSON for a job
+model_json_for() {
+    local name="$1"
     local job_model="$MODEL"
     local job_provider="$PROVIDER"
     if [[ "$name" == *"Critic"* ]]; then
         job_model="$CRITIC_MODEL"
         job_provider="$CRITIC_PROVIDER"
     fi
-    model_json="$(jq -c -n --arg model "$job_model" --arg provider "$job_provider" '{model: $model, provider: $provider}')"
+    jq -c -n --arg model "$job_model" --arg provider "$job_provider" '{model: $model, provider: $provider}'
+}
 
-    # Create cron job
-    cronjob action=create \
-        schedule="$schedule" \
-        prompt="$prompt_json" \
-        name="$name" \
-        skills='[]' \
-        enabled_toolsets='["file","delegation","terminal","session_search"]' \
-        deliver="$deliver" \
-        workdir="$MEMORY_DIR" \
-        model="$model_json"
-    
-    if [ $? -eq 0 ]; then
-        echo "  ✓ Deployed: $name"
+# Deploy or update a cron job (idempotent)
+deploy_cron() {
+    local name="$1"
+    local schedule="$2"
+    local prompt_file="$3"
+    local deliver="$4"
+    shift 4
+    local -a extra_exprs=("$@")
+
+    echo "Deploying: $name ($schedule)"
+
+    local prompt_json
+    prompt_json="$(build_prompt "$name" "$prompt_file" "${extra_exprs[@]}")"
+
+    local model_json
+    model_json="$(model_json_for "$name")"
+
+    # Check if job already exists
+    local existing_id
+    existing_id="$(find_job_id "$name")"
+
+    if [ -n "$existing_id" ] && [ "$existing_id" != "null" ]; then
+        # Job exists - update in place (idempotent)
+        echo "  → Job exists (ID: $existing_id), updating..."
+        
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "  [DRY-RUN] Would update job $existing_id:"
+            echo "    name: $name"
+            echo "    schedule: $schedule"
+            echo "    deliver: $deliver"
+            echo "    workdir: $MEMORY_DIR"
+            echo "    model: $model_json"
+        else
+            hermes cron edit "$existing_id" \
+                --schedule "$schedule" \
+                --prompt "$prompt_json" \
+                --deliver "$deliver" \
+                --workdir "$MEMORY_DIR" \
+                --clear-skills \
+                --skill "file" --skill "delegation" --skill "terminal" --skill "session_search"
+            
+            if [ $? -eq 0 ]; then
+                echo "  ✓ Updated: $name"
+            else
+                echo "  ✗ Failed to update: $name"
+                return 1
+            fi
+        fi
     else
-        echo "  ✗ Failed: $name"
-        return 1
+        # Job doesn't exist - create new
+        echo "  → Creating new job..."
+        
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "  [DRY-RUN] Would create job:"
+            echo "    name: $name"
+            echo "    schedule: $schedule"
+            echo "    deliver: $deliver"
+            echo "    workdir: $MEMORY_DIR"
+            echo "    model: $model_json"
+        else
+            hermes cron create \
+                "$schedule" \
+                "$prompt_json" \
+                --name "$name" \
+                --deliver "$deliver" \
+                --workdir "$MEMORY_DIR" \
+                --skill "file" --skill "delegation" --skill "terminal" --skill "session_search"
+            
+            if [ $? -eq 0 ]; then
+                echo "  ✓ Created: $name"
+            else
+                echo "  ✗ Failed to create: $name"
+                return 1
+            fi
+        fi
     fi
 }
 
-# Deploy Personality Review (Weekly Sun 06:00)
-deploy_cron \
-    "Personality Maturation Review" \
-    "0 6 * * 0" \
-    "$REPO_ROOT/prompts/personality-review.md" \
-    "local" \
-    "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g"
-
-# Deploy Personality Critic (Weekly Sun 07:00)
-deploy_cron \
-    "Personality Change Critic" \
-    "0 7 * * 0" \
-    "$REPO_ROOT/prompts/personality-critic.md" \
-    "origin" \
-    "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g" \
-    "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g" \
-    's/{MAX_CHANGES_PER_WEEK}/2/g' \
-    's/{CRITIC_BIAS}/reject/g' \
-    's/{EVIDENCE_THRESHOLD}/repeated/g' \
-    's|{PROTECTED_SECTIONS_LIST}|- Hard Rules\n- Autonomy \& Escalation|g' \
-    's|{EDITABLE_SECTIONS_LIST}|- Core Personality\n- Language Style\n- How You Talk\n- Grounded Warmth\n- Critical Response Rules\n- Tone Detection \& Adaptation\n- Inner State\n- Self-Reflection|g'
-
-# Deploy Autonomy Review (Every 3 days 21:00)
-deploy_cron \
-    "Autonomy Maturation Review" \
-    "0 21 */3 * *" \
-    "$REPO_ROOT/prompts/autonomy-review.md" \
-    "local" \
-    "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
-
-# Deploy Autonomy Critic (Every 3 days 22:00)
-deploy_cron \
-    "Autonomy Change Critic" \
-    "0 22 */3 * *" \
-    "$REPO_ROOT/prompts/autonomy-critic.md" \
-    "origin" \
-    "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g" \
-    "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g" \
-    's/{MAX_CHANGES_PER_WEEK}/1/g' \
-    's/{CRITIC_BIAS}/reject/g' \
-    's/{EVIDENCE_THRESHOLD}/repeated/g' \
-    's|{PROTECTED_SECTIONS_LIST}|- Always Ask\n- Hard Rules\n- Critical Response Rules (safety floors)\n- approvals.deny\n- protected paths|g'
+# Deploy each job
+for name in "${JOB_NAMES[@]}"; do
+    # Select the right extra expressions array
+    case "$name" in
+        "Personality Change Critic")
+            extra=("${JOB_EXTRA_EXPRS_PERSONALITY_CRITIC[@]}")
+            ;;
+        "Autonomy Change Critic")
+            extra=("${JOB_EXTRA_EXPRS_AUTONOMY_CRITIC[@]}")
+            ;;
+        *)
+            extra=("${JOB_EXTRA_EXPRS[$name]}")
+            ;;
+    esac
+    deploy_cron \
+        "$name" \
+        "${JOB_SCHEDULE[$name]}" \
+        "${JOB_PROMPT_FILE[$name]}" \
+        "${JOB_DELIVER[$name]}" \
+        "${extra[@]}"
+done
 
 echo ""
-echo "All 4 cron jobs deployed!"
+echo "All ${#JOB_NAMES[@]} cron job(s) deployed!"
 echo ""
 echo "Next steps:"
 echo "  1. Verify: ./scripts/verify-deployment.sh"
