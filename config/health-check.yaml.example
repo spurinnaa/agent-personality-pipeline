@@ -1,0 +1,19 @@
+# Health check configuration for personality pipeline
+# Copy to health-check.yaml and customize for your agent
+
+thresholds:
+  # Personality track (weekly jobs) - warn if no run in N days
+  personality_review_days: 8
+  personality_critic_days: 8
+  
+  # Autonomy track (every 3 days) - warn if no run in N days
+  autonomy_review_days: 4
+  autonomy_critic_days: 4
+
+# Required API keys per provider
+# These env vars must be set for the health check to pass
+required_keys:
+  openrouter: OPENROUTER_API_KEY
+  anthropic: ANTHROPIC_API_KEY
+  # Add more providers as needed
+  # openai: OPENAI_API_KEY
