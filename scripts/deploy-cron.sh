@@ -126,6 +126,32 @@ else
     CRITIC_PROVIDER="anthropic"
 fi
 
+# --- Auth check: verify required API keys for configured providers ----------
+# Review jobs use PROVIDER, Critic jobs use CRITIC_PROVIDER
+# We need the corresponding API keys to be set
+check_auth() {
+    local provider="$1"
+    local var_name=""
+    case "$provider" in
+        openrouter) var_name="OPENROUTER_API_KEY" ;;
+        anthropic) var_name="ANTHROPIC_API_KEY" ;;
+        openai) var_name="OPENAI_API_KEY" ;;
+        *) return 0 ;;  # Unknown provider, skip check
+    esac
+    if [ -z "${!var_name:-}" ]; then
+        echo "error: missing required API key for provider '$provider': $var_name" >&2
+        echo "       Set $var_name in your environment before deploying." >&2
+        return 1
+    fi
+    return 0
+}
+
+echo "Checking API keys..."
+check_auth "$PROVIDER" || exit 2
+check_auth "$CRITIC_PROVIDER" || exit 2
+echo "  ✓ All required API keys present"
+echo ""
+
 echo "Deploying personality pipeline for: $AGENT_NAME"
 echo "Memory dir: $MEMORY_DIR"
 echo "Identity file: $IDENTITY_FILE"
