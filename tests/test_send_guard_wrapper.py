@@ -39,6 +39,19 @@ open(out, "w", encoding="utf-8").close()
 """
 
 
+BLOCKING_GUARD = """
+import json
+print(json.dumps({"allow": False, "blockers": [{"rule": "bare_opener", "message": "bare opener: nothing to reply to"}], "warnings": []}))
+raise SystemExit(1)
+"""
+
+ALLOWING_GUARD = """
+import json
+print(json.dumps({"allow": True, "blockers": [], "warnings": []}))
+raise SystemExit(0)
+"""
+
+
 def load_wrapper():
     """Import a fresh module instance so each test gets unpolluted globals."""
     spec = importlib.util.spec_from_file_location("send_guard_wrapper", WRAPPER)
@@ -84,7 +97,11 @@ class InfrastructureFailureFailsOpen(WrapperTestCase):
         allowed, reason = self.wrapper.allow_send("disk udah 83%, aku rapikan backup ya")
         self.assertTrue(allowed, f"missing guard must fail open, got {reason!r}")
         self.assertEqual(reason, "guard-missing")
-        self.assertTrue(any("guard-missing" in line for line in self.log_lines()))
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "ALLOW")
+        self.assertEqual(entry["rule"], "guard-missing")
 
     def test_unbuildable_history_allows_the_send(self):
         self.wrapper.GUARD = self.write_script("guard.py", "raise SystemExit(0)")
@@ -92,6 +109,12 @@ class InfrastructureFailureFailsOpen(WrapperTestCase):
         allowed, reason = self.wrapper.allow_send("snapshot 22 Nov udah ke-push")
         self.assertTrue(allowed, f"missing history must fail open, got {reason!r}")
         self.assertEqual(reason, "history-unavailable")
+        lines = self.log_lines()
+        # Two log entries: adapter-error then history-unavailable
+        self.assertEqual(len(lines), 2)
+        entry = json.loads(lines[-1])  # last one is the final decision
+        self.assertEqual(entry["verdict"], "ALLOW")
+        self.assertEqual(entry["rule"], "history-unavailable")
 
     def test_guard_that_cannot_be_executed_allows_the_send(self):
         self.wrapper.GUARD = self.tmp / "guard-that-is-a-directory"
@@ -109,22 +132,28 @@ class InfrastructureFailureFailsOpen(WrapperTestCase):
         self.wrapper.GUARD = self.write_script(
             "crashing_guard.py",
             """
-            raise RuntimeError("guard blew up before it could decide")
+raise RuntimeError("guard blew up before it could decide")
             """,
         )
         allowed, reason = self.wrapper.allow_send("pagi nov, kuliahnya jam berapa?")
         self.assertTrue(allowed, f"crashing guard must fail open, got {reason!r}")
         self.assertIn("guard-error", reason)
-        self.assertTrue(
-            any("guard-error" in line for line in self.log_lines()),
-            "a crash must be logged loudly, not swallowed",
-        )
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "ALLOW")
+        self.assertEqual(entry["rule"], "guard-error")
 
     def test_unexpected_exit_code_allows_the_send(self):
         self.wrapper.GUARD = self.write_script("odd_guard.py", "raise SystemExit(3)")
         allowed, reason = self.wrapper.allow_send("load turun ke 0.17")
         self.assertTrue(allowed, f"rc=3 must fail open, got {reason!r}")
         self.assertEqual(reason, "guard-rc-3")
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "ALLOW")
+        self.assertEqual(entry["rule"], "guard-rc-3")
 
 
     def test_guard_exit_2_fails_open_and_logs(self):
@@ -138,18 +167,19 @@ class InfrastructureFailureFailsOpen(WrapperTestCase):
         self.wrapper.GUARD = self.write_script(
             "rejecting_guard.py",
             """
-            import sys
-            print("error: history.jsonl:1: expected a JSON object", file=sys.stderr)
-            raise SystemExit(2)
+import sys
+print("error: history.jsonl:1: expected a JSON object", file=sys.stderr)
+raise SystemExit(2)
             """,
         )
         allowed, reason = self.wrapper.allow_send("pagi nov, kuliahnya jam berapa?")
         self.assertTrue(allowed, f"rc=2 must fail open, got {reason!r}")
         self.assertIn("2", reason)
-        self.assertTrue(
-            any("rc=2" in line for line in self.log_lines()),
-            f"a bad-input exit must be logged, log was {self.log_lines()}",
-        )
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "ALLOW")
+        self.assertEqual(entry["rule"], "guard-rc-2")
 
     @unittest.expectedFailure
     def test_exit_2_log_carries_the_guard_stderr(self):
@@ -180,29 +210,35 @@ class ExplicitVerdictFailsClosed(WrapperTestCase):
         self.wrapper.GUARD = self.write_script(
             "blocking_guard.py",
             """
-            import json
-            print(json.dumps({"allow": False, "blockers": ["bare opener: nothing to reply to"], "warnings": []}))
-            raise SystemExit(1)
+import json
+print(json.dumps({"allow": False, "blockers": [{"rule": "bare_opener", "message": "bare opener: nothing to reply to"}], "warnings": []}))
+raise SystemExit(1)
             """,
         )
         allowed, reason = self.wrapper.allow_send("sayang~")
         self.assertFalse(allowed, "an explicit block must be respected")
         self.assertIn("bare opener", reason)
-        self.assertTrue(any("BLOCK" in line for line in self.log_lines()))
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "BLOCK")
 
     def test_allow_verdict_sends(self):
         self.wrapper.GUARD = self.write_script(
             "allowing_guard.py",
             """
-            import json
-            print(json.dumps({"allow": True, "blockers": [], "warnings": []}))
-            raise SystemExit(0)
+import json
+print(json.dumps({"allow": True, "blockers": [], "warnings": []}))
+raise SystemExit(0)
             """,
         )
         allowed, reason = self.wrapper.allow_send("snapshot 22 Nov udah ke-push, disk 83%")
         self.assertTrue(allowed)
         self.assertEqual(reason, "ok")
-        self.assertTrue(any("ALLOW" in line for line in self.log_lines()))
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "ALLOW")
 
     def test_block_without_a_readable_verdict_is_treated_as_a_crash(self):
         """Exit 1 with no payload cannot be told apart from a dead process.
@@ -227,6 +263,109 @@ class WrapperNeverInvertsTheTwo(unittest.TestCase):
         source = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("res.returncode == 1", source)
         self.assertIn("return False, reason", source)
+
+
+class StructuredLoggingTests(WrapperTestCase):
+    """New structured JSONL log format with rule codes and hashes (no message text)."""
+
+    def test_block_logs_jsonl_with_rule_and_hash(self):
+        self.wrapper.GUARD = self.write_script("guard.py", BLOCKING_GUARD)
+        self.wrapper.allow_send("sayang~")
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "BLOCK")
+        self.assertEqual(entry["rule"], "bare_opener")
+        self.assertIn("hash", entry)
+        self.assertEqual(len(entry["hash"]), 8)  # sha256[:8]
+        # Message text must NOT be in the log
+        self.assertNotIn("sayang", lines[0])
+
+    def test_allow_logs_jsonl_with_rule_ok(self):
+        self.wrapper.GUARD = self.write_script("guard.py", ALLOWING_GUARD)
+        self.wrapper.allow_send("cron snapshot selesai")
+        lines = self.log_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["verdict"], "ALLOW")
+        self.assertEqual(entry["rule"], "ok")
+        self.assertIn("hash", entry)
+
+    def test_multiple_rules_logged_separately(self):
+        """Each blocked send logs its own entry with the rule that fired."""
+        blocking_guards = [
+            ("interval", {"rule": "interval", "message": "only 2.0h since the last scheduled message (minimum 6h)"}),
+            ("pause_unanswered", {"rule": "pause_unanswered", "message": "2 scheduled messages in a row got no reply (pause at 2)"}),
+            ("identical_text", {"rule": "identical_text", "message": "identical to a message already sent 2026-11-22 09:00 UTC"}),
+            ("identical_opener", {"rule": "identical_opener", "message": 'opens the same way as 2026-11-22 09:00 UTC ("pagi sayang") — 7-day repeat window'}),
+            ("fuzzy_text", {"rule": "fuzzy_text", "message": "fuzzy match (80%) to message sent 2026-11-22 09:00 UTC (threshold 75%)"}),
+            ("fuzzy_opener", {"rule": "fuzzy_opener", "message": 'fuzzy opener match (60%) to 2026-11-22 09:00 UTC ("pagi sayang") — 7-day repeat window (threshold 50%)'}),
+            ("bare_opener", {"rule": "bare_opener", "message": "bare opener: nothing to reply to. Tie it to a time..."}),
+            ("forbidden_term", {"rule": "forbidden_term", "message": 'contains "malu-malu", never allowed in scheduled messages'}),
+        ]
+        for rule, blocker in blocking_guards:
+            guard_script = f"""
+import json
+print(json.dumps({{"allow": False, "blockers": [{json.dumps(blocker)}], "warnings": []}}))
+raise SystemExit(1)
+"""
+            self.wrapper.GUARD = self.write_script(f"guard_{rule}.py", guard_script)
+            self.wrapper.allow_send(f"test message for {rule}")
+        lines = self.log_lines()
+        self.assertEqual(len(lines), len(blocking_guards))
+        for i, (expected_rule, _) in enumerate(blocking_guards):
+            entry = json.loads(lines[i])
+            self.assertEqual(entry["rule"], expected_rule)
+
+
+class SummaryCommandTests(WrapperTestCase):
+    """--summary reads decision log and prints block rate per rule."""
+
+    def test_summary_counts_per_rule(self):
+        # Write a synthetic decision log
+        log_entries = [
+            '{"ts": "2026-12-05T10:00:00Z", "verdict": "BLOCK", "rule": "interval", "hash": "a1b2c3d4"}',
+            '{"ts": "2026-12-05T10:01:00Z", "verdict": "BLOCK", "rule": "interval", "hash": "e5f6g7h8"}',
+            '{"ts": "2026-12-05T10:02:00Z", "verdict": "BLOCK", "rule": "bare_opener", "hash": "i9j0k1l2"}',
+            '{"ts": "2026-12-05T10:03:00Z", "verdict": "ALLOW", "rule": "ok", "hash": "m3n4o5p6"}',
+            '{"ts": "2026-12-05T10:04:00Z", "verdict": "ALLOW", "rule": "ok", "hash": "q7r8s9t0"}',
+            '{"ts": "2026-12-05T10:05:00Z", "verdict": "ALLOW", "rule": "ok", "hash": "u1v2w3x4"}',
+        ]
+        self.wrapper.DECISION_LOG.write_text("\n".join(log_entries) + "\n")
+
+        # Call summary via the wrapper's print_summary
+        import io
+        import sys
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = io.StringIO()
+            self.wrapper.print_summary()
+            output = sys.stdout.getvalue()
+        finally:
+            sys.stdout = old_stdout
+
+        self.assertIn("interval", output)
+        self.assertIn("2", output)  # 2 blocks
+        self.assertIn("bare_opener", output)
+        self.assertIn("1", output)  # 1 block
+        self.assertIn("ok", output)
+        self.assertIn("3", output)  # 3 allows
+        self.assertIn("Block Rate", output)
+
+    def test_summary_empty_log(self):
+        # Empty log file
+        self.wrapper.DECISION_LOG.write_text("")
+        import io
+        import sys
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = io.StringIO()
+            self.wrapper.print_summary()
+            output = sys.stdout.getvalue()
+        finally:
+            sys.stdout = old_stdout
+
+        self.assertIn("no entries", output.lower())
 
 
 if __name__ == "__main__":
