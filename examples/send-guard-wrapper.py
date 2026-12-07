@@ -32,9 +32,11 @@ Design notes worth keeping when you adapt this:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -49,12 +51,24 @@ CACHE_MAX_AGE_SECONDS = 300
 # ----------------------------------------------------------------------------
 
 
-def log(message: str) -> None:
+def _hash(text: str) -> str:
+    """Return first 8 chars of SHA256 for logging (never the message text)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+
+def log_decision(verdict: str, rule: str, text: str) -> None:
+    """Write structured JSONL entry to decision log."""
     try:
         DECISION_LOG.parent.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        entry = {
+            "ts": stamp,
+            "verdict": verdict,
+            "rule": rule,
+            "hash": _hash(text),
+        }
         with DECISION_LOG.open("a", encoding="utf-8") as fh:
-            fh.write(f"{stamp} {message}\n")
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass
 
@@ -81,10 +95,10 @@ def build_history(force: bool = False) -> Path | None:
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
-        log(f"adapter-error {exc}")
+        log_decision("ERROR", "adapter-error", str(exc))
         return CACHE if CACHE.exists() else None
     if res.returncode != 0:
-        log(f"adapter-fail rc={res.returncode} {res.stderr.strip()[:200]}")
+        log_decision("ERROR", "adapter-fail", f"rc={res.returncode} {res.stderr.strip()[:200]}")
         return CACHE if CACHE.exists() else None
     return CACHE
 
@@ -105,11 +119,11 @@ def parse_verdict(stdout: str) -> dict | None:
 
 def allow_send(text: str) -> tuple[bool, str]:
     if not GUARD.exists():
-        log("guard-missing -> allowing")
+        log_decision("ALLOW", "guard-missing", text)
         return True, "guard-missing"
     history = build_history()
     if history is None:
-        log("history-unavailable -> allowing")
+        log_decision("ALLOW", "history-unavailable", text)
         return True, "history-unavailable"
     try:
         res = subprocess.run(
@@ -118,14 +132,17 @@ def allow_send(text: str) -> tuple[bool, str]:
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        log(f"guard-error {exc} -> allowing")
+        log_decision("ALLOW", "guard-error", str(exc))
         return True, "guard-error"
 
     verdict = parse_verdict(res.stdout)
 
     if res.returncode == 1 and verdict is not None and verdict.get("allow") is False:
-        reason = "; ".join(verdict.get("blockers") or []) or "blocked"
-        log(f"BLOCK {reason} | text={text[:80]!r}")
+        # Extract the rule that fired (first blocker)
+        blockers = verdict.get("blockers") or []
+        rule = blockers[0].get("rule", "unknown") if blockers else "unknown"
+        reason = "; ".join(b.get("message", "") for b in blockers) or "blocked"
+        log_decision("BLOCK", rule, text)
         return False, reason
     if res.returncode == 1:
         # Exit 1 with no readable verdict is a crash, not a decision -- an
@@ -133,19 +150,74 @@ def allow_send(text: str) -> tuple[bool, str]:
         # cannot mute the agent, and log the stderr so the bug stays visible.
         detail = res.stderr.strip().splitlines()
         tail = detail[-1][:200] if detail else "no output"
-        log(f"guard-error rc=1 without a verdict ({tail}) -> allowing")
+        log_decision("ALLOW", "guard-error", f"rc=1 without a verdict ({tail})")
         return True, "guard-error"
     if res.returncode == 0:
-        log(f"ALLOW | text={text[:80]!r}")
+        log_decision("ALLOW", "ok", text)
         return True, "ok"
-    log(f"guard-unexpected rc={res.returncode} -> allowing")
+    log_decision("ALLOW", f"guard-rc-{res.returncode}", f"unexpected rc={res.returncode}")
     return True, f"guard-rc-{res.returncode}"
 
 
+def print_summary() -> None:
+    """Read decision log and print block rate per rule."""
+    if not DECISION_LOG.exists():
+        print("no entries in decision log")
+        return
+
+    rules: dict[str, dict[str, int]] = defaultdict(lambda: {"block": 0, "allow": 0})
+    total_block = 0
+    total_allow = 0
+
+    try:
+        for line in DECISION_LOG.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            rule = entry.get("rule", "unknown")
+            verdict = entry.get("verdict", "UNKNOWN")
+            if verdict == "BLOCK":
+                rules[rule]["block"] += 1
+                total_block += 1
+            elif verdict == "ALLOW":
+                rules[rule]["allow"] += 1
+                total_allow += 1
+    except OSError:
+        print("error reading decision log")
+        return
+
+    if not rules:
+        print("no entries in decision log")
+        return
+
+    # Print table
+    print(f"{'Rule':<20} {'Blocks':>6} {'Allows':>6} {'Total':>6} {'Block Rate':>10}")
+    print("-" * 58)
+    for rule in sorted(rules.keys()):
+        b = rules[rule]["block"]
+        a = rules[rule]["allow"]
+        t = b + a
+        rate = (b / t * 100) if t > 0 else 0
+        print(f"{rule:<20} {b:>6} {a:>6} {t:>6} {rate:>9.1f}%")
+    print("-" * 58)
+    total = total_block + total_allow
+    total_rate = (total_block / total * 100) if total > 0 else 0
+    print(f"{'TOTAL':<20} {total_block:>6} {total_allow:>6} {total:>6} {total_rate:>9.1f}%")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--summary":
+        print_summary()
+        raise SystemExit(0)
+
     candidate = " ".join(sys.argv[1:])
     if not candidate:
         print("usage: send-guard-wrapper.py <candidate text>", file=sys.stderr)
+        print("       send-guard-wrapper.py --summary", file=sys.stderr)
         raise SystemExit(2)
     allowed, reason = allow_send(candidate)
     print(json.dumps({"allow": allowed, "reason": reason}, ensure_ascii=False))

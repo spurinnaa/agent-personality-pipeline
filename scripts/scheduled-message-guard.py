@@ -65,7 +65,7 @@ class Entry:
 @dataclass
 class Verdict:
     allow: bool
-    blockers: list[str] = field(default_factory=list)
+    blockers: list[dict] = field(default_factory=list)  # each: {"rule": str, "message": str}
     warnings: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -204,7 +204,7 @@ def check(
     verdict = Verdict(allow=True)
 
     if not candidate.strip():
-        return Verdict(allow=False, blockers=["candidate message is empty"])
+        return Verdict(allow=False, blockers=[{"rule": "empty_candidate", "message": "candidate message is empty"}])
 
     previous = last_outbound(entries)
     if previous:
@@ -213,15 +213,17 @@ def check(
         if gap < minimum:
             hours = gap.total_seconds() / 3600
             verdict.blockers.append(
-                f"only {hours:.1f}h since the last scheduled message "
-                f"(minimum {cfg['min_interval_hours']}h)"
+                {"rule": "interval", "message":
+                    f"only {hours:.1f}h since the last scheduled message "
+                    f"(minimum {cfg['min_interval_hours']}h)"}
             )
 
     streak = unanswered_streak(entries)
     if streak >= cfg["pause_after_unanswered"]:
         verdict.blockers.append(
-            f"{streak} scheduled messages in a row got no reply "
-            f"(pause at {cfg['pause_after_unanswered']})"
+            {"rule": "pause_unanswered", "message":
+                f"{streak} scheduled messages in a row got no reply "
+                f"(pause at {cfg['pause_after_unanswered']})"}
         )
 
     window_start = now - timedelta(days=cfg["repeat_window_days"])
@@ -234,13 +236,15 @@ def check(
         # Exact match checks (always run)
         if normalize(entry.text) == cand_key:
             verdict.blockers.append(
-                f"identical to a message already sent {entry.ts:%Y-%m-%d %H:%M} UTC"
+                {"rule": "identical_text", "message":
+                    f"identical to a message already sent {entry.ts:%Y-%m-%d %H:%M} UTC"}
             )
             break
         if opener(entry.text, cfg["max_opener_words"]) == cand_open:
             verdict.blockers.append(
-                f"opens the same way as {entry.ts:%Y-%m-%d %H:%M} UTC "
-                f'("{cand_open}") — {cfg["repeat_window_days"]}-day repeat window'
+                {"rule": "identical_opener", "message":
+                    f"opens the same way as {entry.ts:%Y-%m-%d %H:%M} UTC "
+                    f'("{cand_open}") — {cfg["repeat_window_days"]}-day repeat window'}
             )
             break
         
@@ -250,30 +254,36 @@ def check(
             entry_norm = normalize(entry.text)
             if similarity(cand_key, entry_norm) >= fuzzy_threshold:
                 verdict.blockers.append(
-                    f"fuzzy match ({similarity(cand_key, entry_norm):.0%}) to message sent {entry.ts:%Y-%m-%d %H:%M} UTC "
-                    f"(threshold {fuzzy_threshold:.0%})"
+                    {"rule": "fuzzy_text", "message":
+                        f"fuzzy match ({similarity(cand_key, entry_norm):.0%}) to message sent {entry.ts:%Y-%m-%d %H:%M} UTC "
+                        f"(threshold {fuzzy_threshold:.0%})"}
                 )
                 break
             # Fuzzy opener match
             entry_open = opener(entry.text, cfg["max_opener_words"])
             if similarity(cand_open, entry_open) >= fuzzy_threshold:
                 verdict.blockers.append(
-                    f"fuzzy opener match ({similarity(cand_open, entry_open):.0%}) to {entry.ts:%Y-%m-%d %H:%M} UTC "
-                    f'("{entry_open}") — {cfg["repeat_window_days"]}-day repeat window '
-                    f"(threshold {fuzzy_threshold:.0%})"
+                    {"rule": "fuzzy_opener", "message":
+                        f"fuzzy opener match ({similarity(cand_open, entry_open):.0%}) to {entry.ts:%Y-%m-%d %H:%M} UTC "
+                        f'("{entry_open}") — {cfg["repeat_window_days"]}-day repeat window '
+                        f"(threshold {fuzzy_threshold:.0%})"}
                 )
                 break
 
     if is_bare_opener(candidate, cfg):
         verdict.blockers.append(
-            "bare opener: nothing to reply to. Tie it to a time, an event, or "
-            "something already in the conversation"
+            {"rule": "bare_opener", "message":
+                "bare opener: nothing to reply to. Tie it to a time, an event, or "
+                "something already in the conversation"}
         )
 
     lowered = candidate.lower()
     for term in cfg["forbidden_terms"]:
         if term in lowered:
-            verdict.blockers.append(f'contains "{term}", never allowed in scheduled messages')
+            verdict.blockers.append(
+                {"rule": "forbidden_term", "message":
+                    f'contains "{term}", never allowed in scheduled messages'}
+            )
 
     if not any(e.direction == "in" for e in entries[-5:]) and entries:
         verdict.warnings.append("no inbound messages in the recent history — verify the channel is alive")
