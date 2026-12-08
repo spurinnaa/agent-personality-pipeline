@@ -4,6 +4,7 @@
 #        ./deploy-cron.sh --dry-run [same args...]
 #        ./deploy-cron.sh --only "Personality Change Critic" [same args...]
 #
+# AGENT_WORKSPACE_DIR (env, optional) overrides MEMORY_DIR.
 # MEMORY_DIR (env, default ~/.hermes) is where the pipeline actually writes.
 # Identity files sit at the root on a fresh install but one level down in
 # memories/ on a real deployment, so each path is resolved rather than assumed
@@ -16,7 +17,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-MEMORY_DIR="${MEMORY_DIR:-$HOME/.hermes}"
+# AGENT_WORKSPACE_DIR takes precedence over MEMORY_DIR
+if [ -n "${AGENT_WORKSPACE_DIR:-}" ]; then
+    MEMORY_DIR="$AGENT_WORKSPACE_DIR"
+else
+    MEMORY_DIR="${MEMORY_DIR:-$HOME/.hermes}"
+fi
 MEMORY_DIR="$(cd "$MEMORY_DIR" 2>/dev/null && pwd -P || printf '%s' "$MEMORY_DIR")"
 
 # Parse args

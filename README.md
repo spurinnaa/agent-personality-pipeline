@@ -32,15 +32,22 @@ cd agent-personality-pipeline
 cp config/cron-schedules.yaml.example config/cron-schedules.yaml
 cp config/model-pinning.yaml.example config/model-pinning.yaml
 cp config/stability-limits.yaml.example config/stability-limits.yaml
+cp config/health-check.yaml.example config/health-check.yaml
 
-# Copy artifact templates
-cp artifacts/soul-template.md ~/.hermes/memories/SOUL.md
-cp artifacts/user-template.md ~/.hermes/memories/USER.md
-cp artifacts/proposals-template.md ~/.hermes/memories/personality-proposals.md
-cp artifacts/proposals-template.md ~/.hermes/memories/autonomy-proposals.md
-cp artifacts/critic-log-template.md ~/.hermes/memories/personality-critic-log.md
-cp artifacts/critic-log-template.md ~/.hermes/memories/autonomy-critic-log.md
-cp artifacts/memory-template.md ~/.hermes/memories/MEMORY.md
+# Set memory directory (where identity files live)
+export MEMORY_DIR="${HOME}/.hermes"
+# Or for custom workspace:
+# export AGENT_WORKSPACE_DIR="/path/to/workspace"
+
+# Copy artifact templates to memory directory
+mkdir -p "$MEMORY_DIR/memories"
+cp artifacts/soul-template.md "$MEMORY_DIR/SOUL.md"
+cp artifacts/user-template.md "$MEMORY_DIR/USER.md"
+cp artifacts/proposals-template.md "$MEMORY_DIR/memories/personality-proposals.md"
+cp artifacts/proposals-template.md "$MEMORY_DIR/memories/autonomy-proposals.md"
+cp artifacts/critic-log-template.md "$MEMORY_DIR/memories/personality-critic-log.md"
+cp artifacts/critic-log-template.md "$MEMORY_DIR/memories/autonomy-critic-log.md"
+cp artifacts/memory-template.md "$MEMORY_DIR/MEMORY.md"
 ```
 
 ### 2. Deploy Cron Jobs
@@ -186,7 +193,7 @@ does not depend on the agent behaving. Three scripts, no daemon:
 | `scripts/diff-cap.py [--repo DIR]` | Commits the pending identity-file change **only if** it touches ≤ 40 changed lines. Over the cap: reports, restores the protected files from HEAD, commits nothing, exits 1. `--dry-run` reports without restoring; `--json` for machines. |
 | `scripts/rollback.sh [--repo DIR] [--steps N]` | Undoes snapshots with `git revert`, not `git reset --hard` — the bad snapshot stays in history for audit. Refuses to revert a commit that touched paths outside the allowlist. |
 
-Both `~/.hermes/<file>` and `~/.hermes/memories/<file>` are tracked, because a real
+Both `$MEMORY_DIR/<file>` and `$MEMORY_DIR/memories/<file>` are tracked, because a real
 install keeps the loaded copies one level down and the repo copies at the root.
 
 ---
