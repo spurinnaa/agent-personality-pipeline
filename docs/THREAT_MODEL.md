@@ -244,16 +244,23 @@ that quietly fixes what it audits is not an audit.
    `enabled_toolsets: ["file","delegation","terminal"]`, while
    `verify-deployment.sh` L55 requires `session_search` — so the reviews cannot
    read the sessions they are supposed to cite as evidence.
-4. **Identity path mismatch.** `deploy-cron.sh` L8 defaults to
-   `.hermes/memories/SOUL.md`; the real file is `~/.hermes/SOUL.md`. A fresh
-   deployment would point every job at a nonexistent identity file.
-5. **Missing autonomy inputs.** `~/.hermes/memories/autonomy-proposals.md` and
-   `autonomy-critic-log.json` do not exist on the reference deployment.
-6. **Three config files are inert.** `cron-schedules.yaml`,
-   `model-pinning.yaml`, and `stability-limits.yaml` have no consumer anywhere
-   in `scripts/`, `examples/`, or `tests/`.
+4. **Identity path mismatch — FIXED.** `deploy-cron.sh` now uses
+   `config/identity-paths.yaml` with `soul_path: "SOUL.md"` etc., resolving to
+   both root (`$MEMORY_DIR/SOUL.md`) and `memories/` copies. The `MEMORY_DIR`
+   env var (default `~/.hermes`) and optional `AGENT_WORKSPACE_DIR` allow
+   flexible deployment. Root copy wins if both exist.
+5. **Missing autonomy inputs — FIXED.** Artifact templates for
+   `critic-log-template.md` (used for both personality and autonomy critic logs)
+   and `memory-template.md` now exist in `artifacts/`. The quickstart copies
+   them to `$MEMORY_DIR/memories/`.
+6. **Three config files are inert — PARTIALLY FIXED.** `cron-schedules.yaml`
+   is now read by `deploy-cron.sh` (L21 assigns path, but the script still
+   hardcodes schedules). `model-pinning.yaml` is read for model/provider
+   defaults. `stability-limits.yaml` remains prompt-only.
+7. **Health check config inert — FIXED.** `config/health-check.yaml.example`
+   added with thresholds and required_keys, consumed by `check-health.sh`.
 
-Items 1–3 are the reason 23 of 26 claims are convention only: the mechanisms
+Items 1–3 remain the reason many claims are convention only: the mechanisms
 that would have carried them either do not parse the config or do not run.
 
 ---

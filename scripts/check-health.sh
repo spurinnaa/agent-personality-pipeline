@@ -4,6 +4,10 @@
 #        ./check-health.sh --help
 #
 # Exit codes: 0 = healthy, 1 = warnings (stale/error), 2 = bad input
+#
+# Environment:
+#   AGENT_WORKSPACE_DIR (optional) - not used directly, but hermes cron list
+#   may read cron jobs from the workspace if configured.
 
 set -euo pipefail
 

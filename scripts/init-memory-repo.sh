@@ -3,8 +3,9 @@
 #
 # Usage: init-memory-repo.sh [DIR] [--force]
 #
-# DIR defaults to $MEMORY_DIR, then $HOME/.hermes. The directory must already
-# exist: this script never creates the place where SOUL.md lives.
+# DIR defaults to $AGENT_WORKSPACE_DIR, then $MEMORY_DIR, then $HOME/.hermes.
+# The directory must already exist: this script never creates the place where
+# SOUL.md lives.
 #
 # What it does, idempotently:
 #   1. git init, unless DIR already has its own repo
@@ -36,7 +37,7 @@ usage() {
     cat <<'EOF'
 Usage: init-memory-repo.sh [DIR] [--force]
 
-  DIR        memory directory to snapshot (default: $MEMORY_DIR, then ~/.hermes)
+  DIR        memory directory to snapshot (default: $AGENT_WORKSPACE_DIR, then $MEMORY_DIR, then ~/.hermes)
   --force    initialise even when an enclosing repo already tracks files here
 
 Exit codes: 0 ok, 2 bad input, 3 unsafe.
@@ -61,7 +62,11 @@ for arg in "$@"; do
 done
 
 if [ -z "$DIR" ]; then
-    DIR="${MEMORY_DIR:-$HOME/.hermes}"
+    if [ -n "${AGENT_WORKSPACE_DIR:-}" ]; then
+        DIR="$AGENT_WORKSPACE_DIR"
+    else
+        DIR="${MEMORY_DIR:-$HOME/.hermes}"
+    fi
 fi
 
 if [ ! -e "$DIR" ]; then
