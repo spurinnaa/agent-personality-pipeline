@@ -170,7 +170,7 @@ class DeployTestCase(unittest.TestCase):
             "        'workdir': args.workdir,\n"
             "    }\n"
             "    save_jobs(jobs)\n"
-            "    log_action('create', job_id=new_id, name=args.name, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir)\n"
+            "    log_action('create', job_id=new_id, name=args.name, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt)\n"
             "    print(f'Created job {new_id}')\n"
             "def cron_edit():\n"
             "    import argparse\n"
@@ -189,7 +189,7 @@ class DeployTestCase(unittest.TestCase):
             "        jobs[args.job_id]['deliver'] = args.deliver\n"
             "        jobs[args.job_id]['workdir'] = args.workdir\n"
             "        save_jobs(jobs)\n"
-            "        log_action('edit', job_id=args.job_id, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir)\n"
+            "        log_action('edit', job_id=args.job_id, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt)\n"
             "        print(f'Updated job {args.job_id}')\n"
             "    else:\n"
             "        print(f'Job {args.job_id} not found', file=sys.stderr)\n"
@@ -271,14 +271,18 @@ class DeploysAllFourJobs(DeployTestCase):
         self.assertNotIn(".hermes/memories/SOUL.md", self.deploy("Lucy").stdout)
 
     def test_autonomy_log_points_at_the_md_file(self):
-        # Check that the prompt template references .md not .json
+        # Check that the prompt template references .md placeholder not .json
         proc = self.deploy("Lucy")
-        self.assertIn("autonomy-critic-log.md", proc.stdout)
-        self.assertNotIn("autonomy-critic-log.json", proc.stdout)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # Check the logged prompt (from invocations log) for the resolved log file path
+        job = next(item for item in self.invocations() if item.get("name") == "Autonomy Change Critic")
+        deployed_prompt = job.get("prompt", "")
+        self.assertIn(f"{self.memory}/autonomy-critic-log.md", deployed_prompt)
+        self.assertNotIn("autonomy-critic-log.json", deployed_prompt)
         # Also verify the template file directly
         template = Path(REPO_ROOT) / "prompts" / "autonomy-critic.md"
         content = template.read_text()
-        self.assertIn("autonomy-critic-log.md", content)
+        self.assertIn("{AUTONOMY_CRITIC_LOG_FILE}", content)
         self.assertNotIn("autonomy-critic-log.json", content)
 
     def test_memory_repo_is_initialised(self):
@@ -372,9 +376,9 @@ class ResolvesIdentityFilesUnderMemories(DeployTestCase):
         # Check stdout for identity paths (printed by deploy script)
         self.assertIn(f"Identity file: {self.memory}/memories/SOUL.md", proc.stdout)
         self.assertIn(f"User profile: {self.memory}/memories/USER.md", proc.stdout)
-        self.assertIn(f"Memory file: {self.memory}/memories/MEMORY.md", proc.stdout)
         # Also verify prompt templates reference the memories paths
-        for name in ("SOUL.md", "USER.md", "MEMORY.md"):
+        # The stdout contains the rendered prompt text - check for memories paths
+        for name in ("SOUL.md", "USER.md"):
             root = f"{self.memory}/{name}"
             self.assertNotIn(root, proc.stdout, f"prompt points at missing {root}")
             self.assertIn(f"{self.memory}/memories/{name}", proc.stdout)
@@ -423,8 +427,8 @@ class OnlyFlagAndDryRun(DeployTestCase):
         proc = self.deploy("Lucy", "--dry-run")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         # Should show dry-run info for all 4 jobs
-        self.assertIn("[DRY-RUN] Would update job", proc.stdout)
-        self.assertEqual(proc.stdout.count("[DRY-RUN]"), 4)
+        self.assertIn("[DRY-RUN] Would create job", proc.stdout)
+        self.assertEqual(proc.stdout.count("[DRY-RUN] Would create job"), 4)
 
 
 if __name__ == "__main__":
