@@ -60,22 +60,51 @@ REQUIRED_KEYS_OPENROUTER="OPENROUTER_API_KEY"
 REQUIRED_KEYS_ANTHROPIC="ANTHROPIC_API_KEY"
 
 if [ -f "$CONFIG_FILE" ]; then
-    eval "$(python3 - "$CONFIG_FILE" << 'PY'
-import yaml, sys, os
-with open(sys.argv[1]) as f:
+    CONFIG_VALUES=$(python3 - "$CONFIG_FILE" << 'PY'
+import json
+import re
+import sys
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as f:
     data = yaml.safe_load(f) or {}
+if not isinstance(data, dict):
+    raise SystemExit("health-check config must be a mapping")
 
 thresholds = data.get("thresholds", {})
-print(f'PERSONALITY_REVIEW_DAYS={thresholds.get("personality_review_days", 8)}')
-print(f'PERSONALITY_CRITIC_DAYS={thresholds.get("personality_critic_days", 8)}')
-print(f'AUTONOMY_REVIEW_DAYS={thresholds.get("autonomy_review_days", 4)}')
-print(f'AUTONOMY_CRITIC_DAYS={thresholds.get("autonomy_critic_days", 4)}')
-
 required = data.get("required_keys", {})
-print(f'REQUIRED_KEYS_OPENROUTER={required.get("openrouter", "OPENROUTER_API_KEY")}')
-print(f'REQUIRED_KEYS_ANTHROPIC={required.get("anthropic", "ANTHROPIC_API_KEY")}')
+if not isinstance(thresholds, dict) or not isinstance(required, dict):
+    raise SystemExit("thresholds and required_keys must be mappings")
+
+threshold_names = (
+    "personality_review_days",
+    "personality_critic_days",
+    "autonomy_review_days",
+    "autonomy_critic_days",
+)
+validated_thresholds = {}
+for name, default in zip(threshold_names, (8, 8, 4, 4)):
+    value = thresholds.get(name, default)
+    if type(value) is not int or not 0 <= value <= 36500:
+        raise SystemExit(f"{name} must be an integer from 0 to 36500")
+    validated_thresholds[name] = value
+
+validated_keys = {}
+for provider, default in (("openrouter", "OPENROUTER_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")):
+    value = required.get(provider, default)
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+        raise SystemExit(f"required_keys.{provider} must be an environment variable name")
+    validated_keys[provider] = value
+
+print(json.dumps({"thresholds": validated_thresholds, "required_keys": validated_keys}))
 PY
-)"
+    ) || { echo "error: invalid health-check config: $CONFIG_FILE" >&2; exit 2; }
+    PERSONALITY_REVIEW_DAYS=$(jq -er '.thresholds.personality_review_days' <<< "$CONFIG_VALUES")
+    PERSONALITY_CRITIC_DAYS=$(jq -er '.thresholds.personality_critic_days' <<< "$CONFIG_VALUES")
+    AUTONOMY_REVIEW_DAYS=$(jq -er '.thresholds.autonomy_review_days' <<< "$CONFIG_VALUES")
+    AUTONOMY_CRITIC_DAYS=$(jq -er '.thresholds.autonomy_critic_days' <<< "$CONFIG_VALUES")
+    REQUIRED_KEYS_OPENROUTER=$(jq -er '.required_keys.openrouter' <<< "$CONFIG_VALUES")
+    REQUIRED_KEYS_ANTHROPIC=$(jq -er '.required_keys.anthropic' <<< "$CONFIG_VALUES")
 else
     echo "note: config not found at $CONFIG_FILE, using defaults"
 fi
@@ -124,7 +153,24 @@ echo ""
 # Check each job
 echo "--- Job Status Check ---"
 # Read all jobs into an array first to avoid subshell issue with pipe
-mapfile -t jobs < <(echo "$JOBS_JSON" | jq -c '.[] | select(.name | test("Personality|Autonomy"))')
+if ! jq -e 'type == "array" or type == "object"' <<< "$JOBS_JSON" >/dev/null; then
+    echo "ERROR: cron list returned invalid JSON" >&2
+    exit 1
+fi
+mapfile -t jobs < <(jq -c '[.. | objects | select(.name? | strings | test("Personality|Autonomy"))][]' <<< "$JOBS_JSON")
+
+EXPECTED_JOBS=(
+    "Personality Maturation Review"
+    "Personality Change Critic"
+    "Autonomy Maturation Review"
+    "Autonomy Change Critic"
+)
+for expected in "${EXPECTED_JOBS[@]}"; do
+    if ! jq -e --arg name "$expected" '[.. | objects | select(.name? == $name)] | length > 0' <<< "$JOBS_JSON" >/dev/null; then
+        echo "  âœ— MISSING JOB: $expected"
+        UNHEALTHY=1
+    fi
+done
 
 for job in "${jobs[@]}"; do
     name=$(echo "$job" | jq -r '.name')
