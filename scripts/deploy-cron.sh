@@ -169,10 +169,15 @@ echo "Critic model: $CRITIC_MODEL via $CRITIC_PROVIDER"
 echo ""
 
 # The snapshot repo is what makes the diff cap possible: diff-cap.py needs a
-# baseline commit to measure against and restore from.
+# baseline commit to measure against and restore from. A dry run must not
+# create directories, initialize Git metadata, or write a baseline commit.
 echo ""
-echo "Preparing snapshot repo"
-"$SCRIPT_DIR/init-memory-repo.sh" "$MEMORY_DIR"
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[DRY-RUN] Would prepare snapshot repo at: $MEMORY_DIR"
+else
+    echo "Preparing snapshot repo"
+    "$SCRIPT_DIR/init-memory-repo.sh" "$MEMORY_DIR"
+fi
 echo ""
 
 # Job definitions - name => schedule, prompt_file, deliver, extra_exprs

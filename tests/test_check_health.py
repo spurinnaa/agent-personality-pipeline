@@ -136,6 +136,42 @@ class HealthyPipelineTests(CheckHealthTestCase):
         self.assertIn("Autonomy Change Critic", proc.stdout)
         self.assertIn("OK", proc.stdout)
 
+    def test_missing_pipeline_job_fails_health_check(self):
+        fixture = json.dumps(REAL_CRON_LIST_JSON[:-1])
+        stub = self.bin / "hermes"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"print({fixture!r})\n",
+            encoding="utf-8",
+        )
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+
+        proc = self.run_check_health()
+
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("MISSING JOB: Autonomy Change Critic", proc.stdout)
+
+
+class UnsafeConfigTests(CheckHealthTestCase):
+    def test_shell_syntax_in_config_is_rejected_without_execution(self):
+        marker = self.root / "injected"
+        config = self.root / "health-check.yaml"
+        config.write_text(
+            textwrap.dedent(
+                f"""\
+                thresholds:
+                  personality_review_days: "8; touch {marker}"
+                """
+            ),
+            encoding="utf-8",
+        )
+
+        proc = self.run_check_health("--config", str(config))
+
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertFalse(marker.exists(), "config text was executed as shell code")
+
 
 class StaleJobTests(CheckHealthTestCase):
     """Jobs that haven't run within threshold should warn."""
@@ -279,9 +315,10 @@ class ConfigThresholdTests(CheckHealthTestCase):
         # 10 days ago - would fail with default 8, but pass with custom 14
         from datetime import datetime, timedelta, timezone
         stale_date = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+        recent_date = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
         fixture = [dict(job) for job in REAL_CRON_LIST_JSON]  # deep copy
         for job in fixture:
-            job["last_run"] = stale_date
+            job["last_run"] = recent_date if job["name"].startswith("Autonomy") else stale_date
 
         stub = self.bin / "hermes"
         stub.write_text(
@@ -289,7 +326,7 @@ class ConfigThresholdTests(CheckHealthTestCase):
             "import sys, json\n"
             f"FIXTURE = {repr(json.dumps(fixture))}\n"
             "if len(sys.argv) >= 3 and sys.argv[1] == 'cron' and sys.argv[2] == 'list' and '--json' in sys.argv:\n"
-            "    print(json.dumps(FIXTURE))\n",
+            "    print(FIXTURE)\n",
             encoding="utf-8",
         )
         stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
