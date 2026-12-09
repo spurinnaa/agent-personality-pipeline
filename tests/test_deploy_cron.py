@@ -417,11 +417,21 @@ class OnlyFlagAndDryRun(DeployTestCase):
         """--dry-run must never call create or edit."""
         # Reset jobs to empty so we'd create new ones
         self.jobs_file.write_text("{}")
+        before = {
+            path.name: path.read_bytes() if path.is_file() else None
+            for path in self.memory.iterdir()
+        }
         proc = self.deploy("Lucy", "--dry-run")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         # Zero create/edit calls
         self.assertEqual(len(self.invocations()), 0)
         self.assertIn("[DRY-RUN]", proc.stdout)
+        after = {
+            path.name: path.read_bytes() if path.is_file() else None
+            for path in self.memory.iterdir()
+        }
+        self.assertEqual(after, before, "dry-run changed the memory directory")
+        self.assertFalse((self.memory / ".git").exists(), "dry-run initialized a snapshot repo")
 
     def test_dry_run_shows_what_would_happen(self):
         proc = self.deploy("Lucy", "--dry-run")
