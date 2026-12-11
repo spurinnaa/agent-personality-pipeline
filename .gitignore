@@ -1,0 +1,30 @@
+# Identity, memory and secret material never belongs in this repo.
+# scripts/precommit_scan.py enforces the same list at commit time.
+
+# Bytecode
+__pycache__/
+*.pyc
+
+# Backups and local state
+*.bak
+*.bak.*
+state.db*
+
+# Secrets
+.env
+.env.*
+*.enc
+.seed*
+auth.json
+*.pem
+*.key
+
+# Real identity and memory files (templates live under artifacts/)
+memories/
+/SOUL.md
+/USER.md
+/MEMORY.md
+personality-proposals.md
+personality-critic-log.md
+autonomy-proposals.md
+autonomy-critic-log.md
