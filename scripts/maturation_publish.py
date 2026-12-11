@@ -89,7 +89,8 @@ def run_tests() -> str:
     )
     combined = result.stdout + result.stderr
     ran = re.search(r"Ran (\d+) tests?", combined)
-    status = "OK" if result.returncode == 0 else "FAILED"
+    verdict = re.findall(r"(?m)^(OK|FAILED)(.*)$", combined)
+    status = "".join(verdict[-1]).strip() if verdict else "no result"
     return f"{ran.group(1) if ran else '?'} tests, {status}"
 
 
