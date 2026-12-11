@@ -12,10 +12,10 @@ echo ""
 
 # Load expected models from config
 if [ -f "$MODEL_PINNING" ]; then
-    EXPECTED_MODEL=$(jq -r '.model // "nvidia/nemotron-3-ultra-550b-a55b:free"' "$MODEL_PINNING")
-    EXPECTED_PROVIDER=$(jq -r '.provider // "openrouter"' "$MODEL_PINNING")
-    EXPECTED_CRITIC_MODEL=$(jq -r '.critic_model // .model // "anthropic/claude-sonnet-4"' "$MODEL_PINNING")
-    EXPECTED_CRITIC_PROVIDER=$(jq -r '.critic_provider // .provider // "anthropic"' "$MODEL_PINNING")
+    EXPECTED_MODEL=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('model', 'nvidia/nemotron-3-ultra-550b-a55b:free'))")
+    EXPECTED_PROVIDER=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('provider', 'openrouter'))")
+    EXPECTED_CRITIC_MODEL=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_model', data.get('model', 'anthropic/claude-sonnet-4')))")
+    EXPECTED_CRITIC_PROVIDER=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_provider', data.get('provider', 'anthropic')))")
 else
     EXPECTED_MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
     EXPECTED_PROVIDER="openrouter"

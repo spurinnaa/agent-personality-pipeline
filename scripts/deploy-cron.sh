@@ -121,10 +121,10 @@ STABILITY_LIMITS="$REPO_ROOT/config/stability-limits.yaml"
 
 # Load model pinning config (supports critic_model/critic_provider for cross-model critic)
 if [ -f "$MODEL_PINNING" ]; then
-    MODEL=$(jq -r '.model // "nvidia/nemotron-3-ultra-550b-a55b:free"' "$MODEL_PINNING")
-    PROVIDER=$(jq -r '.provider // "openrouter"' "$MODEL_PINNING")
-    CRITIC_MODEL=$(jq -r '.critic_model // .model // "anthropic/claude-sonnet-4"' "$MODEL_PINNING")
-    CRITIC_PROVIDER=$(jq -r '.critic_provider // .provider // "anthropic"' "$MODEL_PINNING")
+    MODEL=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('model', 'nvidia/nemotron-3-ultra-550b-a55b:free'))")
+    PROVIDER=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('provider', 'openrouter'))")
+    CRITIC_MODEL=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_model', data.get('model', 'anthropic/claude-sonnet-4')))")
+    CRITIC_PROVIDER=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_provider', data.get('provider', 'anthropic')))")
 else
     MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
     PROVIDER="openrouter"
