@@ -25,7 +25,7 @@ graph TD
 
 ### 1. Clone & Configure
 ```bash
-git clone https://github.com/nxstradamuss/agent-personality-pipeline
+git clone https://github.com/spurinnaa/agent-personality-pipeline
 cd agent-personality-pipeline
 
 # Copy and customize config
