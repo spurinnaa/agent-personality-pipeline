@@ -72,6 +72,7 @@ def ensure_repo(history: Path) -> None:
     if (history / ".git").exists():
         return
     history.mkdir(parents=True, exist_ok=True)
+    history.chmod(0o700)  # the history holds the identity file
     git(history, "init", "-q")
     git(history, "config", "user.name", _IDENT["GIT_AUTHOR_NAME"])
     git(history, "config", "user.email", _IDENT["GIT_AUTHOR_EMAIL"])

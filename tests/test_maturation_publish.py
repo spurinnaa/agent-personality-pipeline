@@ -53,11 +53,29 @@ class PublishTest(unittest.TestCase):
         self.assertNotIn("UNIQUE-CONVERSATION-SENTENCE", text)
 
     def test_run_log_alone_counts_as_content(self):
-        self.runlog.write_text("2026-12-11T00:00:01Z\tjob=critic\tstatus=ok\tproposals=0\tjudged=0\n"
-                               "2026-12-11T00:10:01Z\tjob=review\tstatus=error\tproposals=0\tjudged=0\n",
+        self.runlog.write_text("2026-12-11T13:00:01Z\tjob=critic\tstatus=ok\tproposals=0\tjudged=0\n"
+                               "2026-12-11T23:10:01Z\tjob=review\tstatus=error\tproposals=0\tjudged=0\n",
                                encoding="utf-8")
         text, _ = self.build("2026-12-11")
         self.assertIn("Job runs: 1 ok, 1 error", text)
+
+    def test_decision_lines_with_change_count(self):
+        text = "## 2026-12-10 - Review\n**Decision: APPROVED (2 changes)**\n- **Decision: REJECTED**\n"
+        self.assertEqual(mp.count_verdicts(text, "2026-12-10"), (2, 1))
+
+    def test_cycle_window_straddles_midnight(self):
+        self.assertTrue(mp.in_window("2026-12-10T23:00:01Z", "2026-12-10"))
+        self.assertTrue(mp.in_window("2026-12-11T00:10:00+00:00", "2026-12-10"))
+        self.assertFalse(mp.in_window("2026-12-10T11:59:59Z", "2026-12-10"))
+        self.assertFalse(mp.in_window("2026-12-11T12:00:00Z", "2026-12-10"))
+        self.assertFalse(mp.in_window("garbage", "2026-12-10"))
+
+    def test_runlog_after_midnight_belongs_to_previous_cycle(self):
+        self.runlog.write_text("2026-12-11T00:00:05Z\tjob=critic\tstatus=ok\tproposals=1\tjudged=1\n",
+                               encoding="utf-8")
+        text, _ = self.build("2026-12-10")
+        self.assertIn("Job runs: 1 ok, 0 error", text)
+        self.assertIsNone(self.build("2026-12-11")[0])
 
     def test_verdict_detection_returns_none_without_markers(self):
         self.assertIsNone(mp.count_verdicts("## 2026-12-10 - x\nplain\n", "2026-12-10"))

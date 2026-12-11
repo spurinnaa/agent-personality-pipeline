@@ -24,7 +24,7 @@ import os
 import re
 import subprocess
 import sys
-import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -33,6 +33,10 @@ TRACKS = (
     ("personality", "personality-proposals.md", "personality-critic-log.md"),
     ("autonomy", "autonomy-proposals.md", "autonomy-critic-log.md"),
 )
+
+
+def default_cycle_date() -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=12)).strftime("%Y-%m-%d")
 
 
 def blocks_for(text: str, date: str) -> list[str]:
@@ -48,13 +52,35 @@ def count_proposals(text: str, date: str) -> int:
 
 
 def count_verdicts(text: str, date: str) -> tuple[int, int] | None:
+    """Approved/rejected counts from 'Decision:'/'Verdict:' lines of the date's blocks.
+
+    '(N changes)' on a line counts N; otherwise each token counts once.
+    """
     approved = rejected = 0
     for block in blocks_for(text, date):
         for line in block.splitlines():
-            if "verdict" in line.lower() or re.match(r"#{2,4}\s*Change \d", line):
-                approved += len(re.findall(r"APPROV", line.upper()))
-                rejected += len(re.findall(r"REJECT", line.upper()))
+            low = line.lower()
+            if not ("verdict" in low or "decision" in low or re.match(r"#{2,4}\s*Change \d", line)):
+                continue
+            multi = re.search(r"\((\d+) changes?\)", low)
+            weight = int(multi.group(1)) if multi else 1
+            approved += weight * len(re.findall(r"APPROV", line.upper()))
+            rejected += weight * len(re.findall(r"REJECT", line.upper()))
     return (approved, rejected) if approved or rejected else None
+
+
+def in_window(stamp: str, date: str) -> bool:
+    """True if an ISO timestamp falls in [date 12:00, date+1 12:00) UTC.
+
+    A cycle starts with the review at 23:00 and ends with the critic and the
+    notice after midnight, so the window straddles two calendar days.
+    """
+    try:
+        moment = datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S")
+        start = datetime.strptime(date, "%Y-%m-%d") + timedelta(hours=12)
+    except ValueError:
+        return False
+    return start <= moment < start + timedelta(hours=24)
 
 
 def read(path: Path) -> str:
@@ -70,13 +96,13 @@ def promoted_changes(history: Path, date: str) -> int:
     out = subprocess.run(
         ["git", "-C", str(history), "log", "--format=%aI|%s"], capture_output=True, text=True
     ).stdout
-    return sum(1 for line in out.splitlines() if line.startswith(date) and "|applied" in line)
+    return sum(1 for line in out.splitlines() if in_window(line, date) and "|applied" in line)
 
 
 def run_counts(runlog: Path, date: str) -> tuple[int, int]:
     ok = err = 0
     for line in read(runlog).splitlines():
-        if line.startswith(date):
+        if in_window(line, date):
             ok += "\tstatus=ok" in line
             err += "\tstatus=error" in line
     return ok, err
@@ -136,7 +162,9 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--date", default=time.strftime("%Y-%m-%d", time.gmtime()))
+    parser.add_argument("--date", default=default_cycle_date(),
+                        help="cycle date = day the review ran (default: UTC now minus 12h, "
+                             "so a 00:30 run summarises the cycle that started at 23:00 the day before)")
     parser.add_argument("--home", type=Path, default=HOME)
     parser.add_argument("--history", type=Path, default=None)
     parser.add_argument("--runlog", type=Path, default=None)
