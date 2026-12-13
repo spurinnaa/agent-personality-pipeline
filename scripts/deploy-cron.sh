@@ -115,14 +115,22 @@ CRITIC_MODEL="anthropic/claude-sonnet-4"
 CRITIC_PROVIDER="anthropic"
 
 # Read config
-CRON_CONFIG="$REPO_ROOT/config/cron-schedules.yaml"
-MODEL_PINNING="$REPO_ROOT/config/model-pinning.yaml"
-STABILITY_LIMITS="$REPO_ROOT/config/stability-limits.yaml"
+CONFIG_DIR="${CONFIG_DIR:-$REPO_ROOT/config}"
+CRON_CONFIG="$CONFIG_DIR/cron-schedules.yaml"
+MODEL_PINNING="$CONFIG_DIR/model-pinning.yaml"
+STABILITY_LIMITS="$CONFIG_DIR/stability-limits.yaml"
 
 # Load ALL config via pipeline_config.py (single source of truth)
-CONFIG_JSON=$(python3 "$REPO_ROOT/scripts/pipeline_config.py" --config-dir "$REPO_ROOT/config" --json 2>/dev/null)
-if [ $? -ne 0 ] || [ -z "$CONFIG_JSON" ]; then
+# Capture stderr so we can print the loader's reason on failure
+CONFIG_JSON=$(python3 "$REPO_ROOT/scripts/pipeline_config.py" --config-dir "$CONFIG_DIR" --json 2>"$CONFIG_DIR/.pipeline_config_stderr") || {
     echo "error: failed to load pipeline config" >&2
+    if [ -s "$CONFIG_DIR/.pipeline_config_stderr" ]; then
+        cat "$CONFIG_DIR/.pipeline_config_stderr" >&2
+    fi
+    exit 2
+}
+if [ -z "$CONFIG_JSON" ]; then
+    echo "error: failed to load pipeline config (empty output)" >&2
     exit 2
 fi
 
@@ -158,8 +166,10 @@ build_section_sed() {
     local result=""
     while IFS= read -r section; do
         if [ -n "$section" ]; then
-            # Escape backslashes and special chars for sed replacement
-            escaped=$(printf '%s' "$section" | sed 's/[[\.*^$()+?{|\\]/\\\\&/g')
+            # Escape regex special chars for sed pattern
+            # Escape & for sed replacement: need \\& in output so main sed sees \\& = literal &
+            # In bash string literal: \\& = one backslash + &
+            escaped=$(printf '%s' "$section" | sed 's/[][\\.*^$()+?{|]/\\&/g' | sed 's/&/\\&/g')
             result="${result}- ${escaped}\\\\n"
         fi
     done <<< "$sections"
