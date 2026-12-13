@@ -66,6 +66,9 @@ def git_env(**overrides: str) -> dict[str, str]:
     env.pop("GIT_AUTHOR_EMAIL", None)
     env.pop("GIT_COMMITTER_NAME", None)
     env.pop("GIT_COMMITTER_EMAIL", None)
+    # Required API keys for deploy-cron.sh
+    env.setdefault("OPENROUTER_API_KEY", "test")
+    env.setdefault("ANTHROPIC_API_KEY", "test")
     env.update(overrides)
     return env
 

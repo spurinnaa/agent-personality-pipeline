@@ -119,18 +119,58 @@ CRON_CONFIG="$REPO_ROOT/config/cron-schedules.yaml"
 MODEL_PINNING="$REPO_ROOT/config/model-pinning.yaml"
 STABILITY_LIMITS="$REPO_ROOT/config/stability-limits.yaml"
 
-# Load model pinning config (supports critic_model/critic_provider for cross-model critic)
-if [ -f "$MODEL_PINNING" ]; then
-    MODEL=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('model', 'nvidia/nemotron-3-ultra-550b-a55b:free'))")
-    PROVIDER=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('provider', 'openrouter'))")
-    CRITIC_MODEL=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_model', data.get('model', 'anthropic/claude-sonnet-4')))")
-    CRITIC_PROVIDER=$(python3 -c "import yaml, json, sys; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_provider', data.get('provider', 'anthropic')))")
-else
-    MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
-    PROVIDER="openrouter"
-    CRITIC_MODEL="anthropic/claude-sonnet-4"
-    CRITIC_PROVIDER="anthropic"
+# Load ALL config via pipeline_config.py (single source of truth)
+CONFIG_JSON=$(python3 "$REPO_ROOT/scripts/pipeline_config.py" --config-dir "$REPO_ROOT/config" --json 2>/dev/null)
+if [ $? -ne 0 ] || [ -z "$CONFIG_JSON" ]; then
+    echo "error: failed to load pipeline config" >&2
+    exit 2
 fi
+
+# General limits
+REVIEW_WINDOW=7
+if echo "$CONFIG_JSON" | python3 -c "import sys, json; data=json.load(sys.stdin); print(data['stability_limits']['general'].get('review_window_days', 7))" 2>/dev/null | grep -q '^[0-9]'; then
+    REVIEW_WINDOW=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; data=json.load(sys.stdin); print(data['stability_limits']['general'].get('review_window_days', 7))")
+fi
+
+# Extract values from config JSON
+MODEL=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['model_pinning']['model'])")
+PROVIDER=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['model_pinning']['provider'])")
+CRITIC_MODEL=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['model_pinning']['critic_model'])")
+CRITIC_PROVIDER=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['model_pinning']['critic_provider'])")
+
+# Personality track limits
+PERSONALITY_MAX_CHANGES=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['stability_limits']['personality']['max_changes_per_week'])")
+PERSONALITY_CRITIC_BIAS=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['stability_limits']['personality']['critic_bias'])")
+PERSONALITY_EVIDENCE_THRESHOLD=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['stability_limits']['personality']['evidence_threshold'])")
+PERSONALITY_EDITABLE_SECTIONS=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; sections=json.load(sys.stdin)['stability_limits']['personality']['editable_sections']; print('\\n'.join(sections))")
+PERSONALITY_PROTECTED_SECTIONS=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; sections=json.load(sys.stdin)['stability_limits']['personality']['protected_sections']; print('\\n'.join(sections))")
+
+# Autonomy track limits
+AUTONOMY_MAX_CHANGES=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['stability_limits']['autonomy']['max_changes_per_week'])")
+AUTONOMY_CRITIC_BIAS=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['stability_limits']['autonomy']['critic_bias'])")
+AUTONOMY_EVIDENCE_THRESHOLD=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['stability_limits']['autonomy']['evidence_threshold'])")
+AUTONOMY_EDITABLE_SECTIONS=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; sections=json.load(sys.stdin)['stability_limits']['autonomy']['editable_sections']; print('\\n'.join(sections))")
+AUTONOMY_PROTECTED_SECTIONS=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; sections=json.load(sys.stdin)['stability_limits']['autonomy']['protected_sections']; print('\\n'.join(sections))")
+
+# Build sed expressions for sections (format: - Section Name)
+build_section_sed() {
+    local sections="$1"
+    local result=""
+    while IFS= read -r section; do
+        if [ -n "$section" ]; then
+            # Escape backslashes and special chars for sed replacement
+            escaped=$(printf '%s' "$section" | sed 's/[[\.*^$()+?{|\\]/\\\\&/g')
+            result="${result}- ${escaped}\\\\n"
+        fi
+    done <<< "$sections"
+    # Remove trailing \n
+    printf '%s' "$result" | sed 's/\\\\n$//'
+}
+
+PERSONALITY_EDITABLE_SED=$(build_section_sed "$PERSONALITY_EDITABLE_SECTIONS")
+PERSONALITY_PROTECTED_SED=$(build_section_sed "$PERSONALITY_PROTECTED_SECTIONS")
+AUTONOMY_EDITABLE_SED=$(build_section_sed "$AUTONOMY_EDITABLE_SECTIONS")
+AUTONOMY_PROTECTED_SED=$(build_section_sed "$AUTONOMY_PROTECTED_SECTIONS")
 
 # --- Auth check: verify required API keys for configured providers ----------
 # Review jobs use PROVIDER, Critic jobs use CRITIC_PROVIDER
@@ -208,20 +248,21 @@ JOB_DELIVER["Autonomy Change Critic"]="origin"
 JOB_EXTRA_EXPRS_PERSONALITY_CRITIC=(
     "s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g"
     "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g"
-    "s/{MAX_CHANGES_PER_WEEK}/2/g"
-    "s/{CRITIC_BIAS}/reject/g"
-    "s/{EVIDENCE_THRESHOLD}/repeated/g"
-    "s|{PROTECTED_SECTIONS_LIST}|- Hard Rules\\n- Autonomy \\& Escalation|g"
-    "s|{EDITABLE_SECTIONS_LIST}|- Core Personality\\n- Language Style\\n- How You Talk\\n- Grounded Warmth\\n- Critical Response Rules\\n- Tone Detection \\& Adaptation\\n- Inner State\\n- Self-Reflection|g"
+    "s/{MAX_CHANGES_PER_WEEK}/$PERSONALITY_MAX_CHANGES/g"
+    "s/{CRITIC_BIAS}/$PERSONALITY_CRITIC_BIAS/g"
+    "s/{EVIDENCE_THRESHOLD}/$PERSONALITY_EVIDENCE_THRESHOLD/g"
+    "s|{PROTECTED_SECTIONS_LIST}|$PERSONALITY_PROTECTED_SED|g"
+    "s|{EDITABLE_SECTIONS_LIST}|$PERSONALITY_EDITABLE_SED|g"
 )
 
 JOB_EXTRA_EXPRS_AUTONOMY_CRITIC=(
     "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
     "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g"
-    "s/{MAX_CHANGES_PER_WEEK}/1/g"
-    "s/{CRITIC_BIAS}/reject/g"
-    "s/{EVIDENCE_THRESHOLD}/repeated/g"
-    "s|{PROTECTED_SECTIONS_LIST}|- Always Ask\\n- Hard Rules\\n- Critical Response Rules (safety floors)\\n- approvals.deny\\n- protected paths|g"
+    "s/{MAX_CHANGES_PER_WEEK}/$AUTONOMY_MAX_CHANGES/g"
+    "s/{CRITIC_BIAS}/$AUTONOMY_CRITIC_BIAS/g"
+    "s/{EVIDENCE_THRESHOLD}/$AUTONOMY_EVIDENCE_THRESHOLD/g"
+    "s|{PROTECTED_SECTIONS_LIST}|$AUTONOMY_PROTECTED_SED|g"
+    "s|{EDITABLE_SECTIONS_LIST}|$AUTONOMY_EDITABLE_SED|g"
 )
 
 # Filter jobs if --only specified
@@ -268,7 +309,7 @@ build_prompt() {
         -e "s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
         -e "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g"
         -e "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g"
-        -e "s/{REVIEW_WINDOW}/7/g"
+        -e "s/{REVIEW_WINDOW}/$REVIEW_WINDOW/g"
     )
     if [ "${#extra_exprs[@]}" -gt 0 ]; then
         for expr in "${extra_exprs[@]}"; do
