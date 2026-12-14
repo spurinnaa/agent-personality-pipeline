@@ -121,11 +121,13 @@ MODEL_PINNING="$CONFIG_DIR/model-pinning.yaml"
 STABILITY_LIMITS="$CONFIG_DIR/stability-limits.yaml"
 
 # Load ALL config via pipeline_config.py (single source of truth)
-# Capture stderr so we can print the loader's reason on failure
-CONFIG_JSON=$(python3 "$REPO_ROOT/scripts/pipeline_config.py" --config-dir "$CONFIG_DIR" --json 2>"$CONFIG_DIR/.pipeline_config_stderr") || {
+# Capture stderr to a temp file (NOT in config dir) so we can print loader's reason on failure
+CONFIG_STDERR=$(mktemp)
+trap 'rm -f "$CONFIG_STDERR"' EXIT
+CONFIG_JSON=$(python3 "$REPO_ROOT/scripts/pipeline_config.py" --config-dir "$CONFIG_DIR" --json 2>"$CONFIG_STDERR") || {
     echo "error: failed to load pipeline config" >&2
-    if [ -s "$CONFIG_DIR/.pipeline_config_stderr" ]; then
-        cat "$CONFIG_DIR/.pipeline_config_stderr" >&2
+    if [ -s "$CONFIG_STDERR" ]; then
+        cat "$CONFIG_STDERR" >&2
     fi
     exit 2
 }

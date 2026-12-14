@@ -294,5 +294,29 @@ class BrokenConfigExits2Tests(DeployRenderTestCase):
         """).strip())
 
 
+class ConfigDirCleanlinessTests(DeployRenderTestCase):
+    """Ensure deploy-cron.sh doesn't create files in the config directory."""
+
+    def test_no_files_created_in_config_dir_on_deploy(self):
+        """After deploy (with hermes STUB), no new files should appear in config dir."""
+        # Count files in config dir before
+        config_dir = CONFIG_DIR
+        before_files = set(config_dir.iterdir()) if config_dir.exists() else set()
+
+        # Run deploy with --dry-run (uses stub hermes)
+        proc = self.deploy("Lucy", "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        # Count files in config dir after
+        after_files = set(config_dir.iterdir()) if config_dir.exists() else set()
+
+        # No new files should be created
+        new_files = after_files - before_files
+        self.assertEqual(
+            len(new_files), 0,
+            f"Deploy created unexpected files in config dir: {[f.name for f in new_files]}"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
