@@ -1,163 +1,160 @@
 #!/bin/bash
 # Verify personality pipeline cron deployment
 # Usage: ./verify-deployment.sh
+# Exits 0 if all checks pass, 1 if any mismatch (model/provider), 2 if bad input
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL_PINNING="$REPO_ROOT/config/model-pinning.yaml"
+CONFIG_DIR="${CONFIG_DIR:-$REPO_ROOT/config}"
 
-echo "=== Personality Pipeline Deployment Verification ==="
-echo ""
+# Load expected models from config (single source of truth)
+MODEL_PINNING="$CONFIG_DIR/model-pinning.yaml"
+if [ ! -f "$MODEL_PINNING" ]; then
+    MODEL_PINNING="$CONFIG_DIR/model-pinning.yaml.example"
+fi
 
-# Load expected models from config
 if [ -f "$MODEL_PINNING" ]; then
     EXPECTED_MODEL=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('model', 'nvidia/nemotron-3-ultra-550b-a55b:free'))")
     EXPECTED_PROVIDER=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('provider', 'openrouter'))")
-    EXPECTED_CRITIC_MODEL=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_model', data.get('model', 'anthropic/claude-sonnet-4')))")
-    EXPECTED_CRITIC_PROVIDER=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_provider', data.get('provider', 'anthropic')))")
+    EXPECTED_CRITIC_MODEL=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_model', 'anthropic/claude-sonnet-4'))")
+    EXPECTED_CRITIC_PROVIDER=$(python3 -c "import yaml; data = yaml.safe_load(open('$MODEL_PINNING')); print(data.get('critic_provider', 'anthropic'))")
 else
-    EXPECTED_MODEL="nvidia/nemotron-3-ultra-550b-a55b:free"
-    EXPECTED_PROVIDER="openrouter"
-    EXPECTED_CRITIC_MODEL="anthropic/claude-sonnet-4"
-    EXPECTED_CRITIC_PROVIDER="anthropic"
+    echo "error: model-pinning.yaml not found in $CONFIG_DIR" >&2
+    exit 2
 fi
 
+echo "=== Personality Pipeline Deployment Verification ==="
+echo ""
 echo "Expected review model: $EXPECTED_MODEL via $EXPECTED_PROVIDER"
 echo "Expected critic model: $EXPECTED_CRITIC_MODEL via $EXPECTED_CRITIC_PROVIDER"
 echo ""
 
-# 1. Check all 4 jobs exist
-echo "1. Checking cron job existence..."
-JOBS=$(hermes cron list --json | jq -r '.[] | select(.name | test("Personality|Autonomy")) | "\(.id) \(.name) \(.schedule) \(.deliver) \(.model.model) \(.model.provider)"')
-
-if [ -z "$JOBS" ]; then
-    echo "  ✗ NO personality pipeline jobs found!"
-    exit 1
+# Read live jobs from JSON file (NOT from hermes cron list --json which doesn't exist)
+JOBS_FILE="${HERMES_JOBS_FILE:-$HOME/.hermes/cron/jobs.json}"
+if [ ! -f "$JOBS_FILE" ]; then
+    echo "error: jobs file not found at $JOBS_FILE" >&2
+    exit 2
 fi
 
-echo "$JOBS" | while read -r ID NAME SCHEDULE DELIVER MODEL PROVIDER; do
-    echo "  ✓ $NAME"
-    echo "    ID: $ID"
-    echo "    Schedule: $SCHEDULE"
-    echo "    Deliver: $DELIVER"
-    echo "    Model: $MODEL via $PROVIDER"
-done
+# Use python to do the verification properly (handles spaces in names, exact string compare)
+python3 - "$JOBS_FILE" "$EXPECTED_MODEL" "$EXPECTED_PROVIDER" "$EXPECTED_CRITIC_MODEL" "$EXPECTED_CRITIC_PROVIDER" << 'PY'
+import json, sys
 
-# 2. Verify model pinning
-echo ""
-echo "2. Verifying model pinning..."
-UNPINNED=$(hermes cron list --json | jq -r '.[] | select(.name | test("Personality|Autonomy")) | select(.model.model == null or .model.provider == null) | .name')
+jobs_file = sys.argv[1]
+expected_model = sys.argv[2]
+expected_provider = sys.argv[3]
+expected_critic_model = sys.argv[4]
+expected_critic_provider = sys.argv[5]
 
-if [ -n "$UNPINNED" ]; then
-    echo "  ✗ UNPINNED jobs found: $UNPINNED"
-    exit 1
-else
-    echo "  ✓ All jobs have explicit model+provider pinned"
-fi
+with open(jobs_file) as f:
+    data = json.load(f)
 
-# 3. Verify skills array is empty
-echo ""
-echo "3. Verifying skills array is empty..."
-NON_EMPTY_SKILLS=$(hermes cron list --json | jq -r '.[] | select(.name | test("Personality|Autonomy")) | select(.skills | length > 0) | .name')
+jobs = data.get("jobs", [])
+target_names = [
+    "Personality Maturation Review",
+    "Personality Change Critic",
+    "Autonomy Maturation Review",
+    "Autonomy Change Critic"
+]
 
-if [ -n "$NON_EMPTY_SKILLS" ]; then
-    echo "  ✗ Jobs with non-empty skills: $NON_EMPTY_SKILLS"
-    echo "  (Skills must be [] to avoid 'skill not found' warnings)"
-    exit 1
-else
-    echo "  ✓ All jobs have empty skills array"
-fi
+found = {name: False for name in target_names}
+all_ok = True
 
-# 4. Verify enabled_toolsets
-echo ""
-echo "4. Verifying enabled_toolsets..."
-for TOOLSET in "file" "delegation" "terminal" "session_search"; do
-    MISSING=$(hermes cron list --json | jq -r ".[] | select(.name | test(\"Personality|Autonomy\")) | select(.enabled_toolsets | index(\"$TOOLSET\") | not) | .name")
-    if [ -n "$MISSING" ]; then
-        echo "  ✗ Missing $TOOLSET: $MISSING"
-        exit 1
-    fi
-done
-echo "  ✓ All required toolsets present (file, delegation, terminal, session_search)"
+for job in jobs:
+    name = job.get("name", "")
+    if name not in target_names:
+        continue
+    
+    found[name] = True
+    job_id = job.get("id", "?")
+    model = job.get("model", {}).get("model") if isinstance(job.get("model"), dict) else job.get("model")
+    provider = job.get("model", {}).get("provider") if isinstance(job.get("model"), dict) else job.get("provider")
+    
+    print(f"  ✓ {name}")
+    print(f"    ID: {job_id}")
+    print(f"    Model: {model} via {provider}")
+    
+    # Determine expected model based on job name
+    if "Critic" in name:
+        exp_model = expected_critic_model
+        exp_provider = expected_critic_provider
+    else:
+        exp_model = expected_model
+        exp_provider = expected_provider
+    
+    # Exact string comparison (including :free suffix)
+    if model != exp_model:
+        print(f"    ✗ MODEL MISMATCH: expected '{exp_model}', got '{model}'")
+        all_ok = False
+    if provider != exp_provider:
+        print(f"    ✗ PROVIDER MISMATCH: expected '{exp_provider}', got '{provider}'")
+        all_ok = False
+    
+    if model == exp_model and provider == exp_provider:
+        print(f"    ✓ Model matches config")
 
-# 5. Verify deliver settings
-echo ""
-echo "5. Verifying deliver settings..."
-REVIEWS_LOCAL=$(hermes cron list --json | jq -r '.[] | select(.name | test("Review$")) | select(.deliver != "local") | .name')
-CRITICS_ORIGIN=$(hermes cron list --json | jq -r '.[] | select(.name | test("Critic$")) | select(.deliver != "origin") | .name')
+# Check all 4 jobs exist
+missing = [name for name, ok in found.items() if not ok]
+if missing:
+    print(f"  ✗ MISSING jobs: {', '.join(missing)}")
+    all_ok = False
 
-if [ -n "$REVIEWS_LOCAL" ]; then
-    echo "  ✗ Reviews not set to 'local': $REVIEWS_LOCAL"
-    exit 1
-fi
-if [ -n "$CRITICS_ORIGIN" ]; then
-    echo "  ✗ Critics not set to 'origin': $CRITICS_ORIGIN"
-    exit 1
-fi
-echo "  ✓ Reviews: local, Critics: origin"
+# Check unpinned jobs (model or provider is null/empty)
+for job in jobs:
+    name = job.get("name", "")
+    if name not in target_names:
+        continue
+    model = job.get("model", {}).get("model") if isinstance(job.get("model"), dict) else job.get("model")
+    provider = job.get("model", {}).get("provider") if isinstance(job.get("model"), dict) else job.get("provider")
+    if not model or not provider:
+        print(f"  ✗ UNPINNED job: {name} (model={model}, provider={provider})")
+        all_ok = False
 
-# 6. Verify critic model differs from reviewer (cross-model critic)
-echo ""
-echo "6. Verifying cross-model critic (critic != reviewer)..."
-MODEL_MISMATCH=0
-hermes cron list --json | jq -r '.[] | select(.name | test("Personality|Autonomy")) | "\(.name) \(.model.model) \(.model.provider)"' | while read -r NAME MODEL PROVIDER; do
-    if [[ "$NAME" == *"Critic"* ]]; then
-        if [ "$MODEL" = "$EXPECTED_MODEL" ] && [ "$PROVIDER" = "$EXPECTED_PROVIDER" ]; then
-            echo "  ⚠ WARNING: $NAME uses SAME model as reviewer ($MODEL via $PROVIDER)"
-            echo "      Cross-model critic defeated! Critic should use different model."
-            MODEL_MISMATCH=1
-        elif [ "$MODEL" = "$EXPECTED_CRITIC_MODEL" ] && [ "$PROVIDER" = "$EXPECTED_CRITIC_PROVIDER" ]; then
-            echo "  ✓ $NAME: correctly uses critic model ($MODEL via $PROVIDER)"
-        else
-            echo "  ? $NAME: unexpected model ($MODEL via $PROVIDER)"
-        fi
-    else
-        if [ "$MODEL" = "$EXPECTED_MODEL" ] && [ "$PROVIDER" = "$EXPECTED_PROVIDER" ]; then
-            echo "  ✓ $NAME: correctly uses review model ($MODEL via $PROVIDER)"
-        else
-            echo "  ? $NAME: unexpected model ($MODEL via $PROVIDER)"
-        fi
-    fi
-done
+# Check skills array is empty
+for job in jobs:
+    name = job.get("name", "")
+    if name not in target_names:
+        continue
+    skills = job.get("skills", [])
+    if skills and len(skills) > 0:
+        print(f"  ✗ Non-empty skills: {name} ({skills})")
+        print(f"    (Skills must be [] to avoid 'skill not found' warnings)")
+        all_ok = False
 
-# Check if any critic matched reviewer (warning only, not fail)
-CRITIC_SAME_AS_REVIEWER=$(hermes cron list --json | jq -r '.[] | select(.name | test("Critic")) | select(.model.model == "'"$EXPECTED_MODEL"'" and .model.provider == "'"$EXPECTED_PROVIDER"'") | .name')
-if [ -n "$CRITIC_SAME_AS_REVIEWER" ]; then
-    echo ""
-    echo "  ⚠ WARNING: Cross-model critic defeated!"
-    echo "  The following critic(s) use SAME model as reviewer:"
-    echo "  $CRITIC_SAME_AS_REVIEWER"
-    echo "  This defeats the purpose of cross-model criticism."
-    echo "  Expected critic model: $EXPECTED_CRITIC_MODEL via $EXPECTED_CRITIC_PROVIDER"
-    echo ""
-    echo "  (Warning only - not failing deployment)"
-else
-    echo ""
-    echo "  ✓ Cross-model critic verified: critics use different model from reviewers"
-fi
+# Check enabled_toolsets
+required_toolsets = ["file", "delegation", "terminal", "session_search"]
+for job in jobs:
+    name = job.get("name", "")
+    if name not in target_names:
+        continue
+    enabled = job.get("enabled_toolsets", [])
+    if enabled is None:
+        enabled = []
+    for ts in required_toolsets:
+        if ts not in enabled:
+            print(f"  ✗ Missing toolset '{ts}': {name}")
+            all_ok = False
 
-# 7. Test-run each job (dry run - just validate prompt renders)
-echo "7. Testing prompt rendering (dry run)..."
-for JOB in "Personality Maturation Review" "Personality Change Critic" "Autonomy Maturation Review" "Autonomy Change Critic"; do
-    JOB_ID=$(hermes cron list --json | jq -r ".[] | select(.name == \"$JOB\") | .id")
-    if [ -n "$JOB_ID" ]; then
-        # Try to get the prompt (this validates it's stored correctly)
-        PROMPT=$(hermes cron list --json | jq -r ".[] | select(.id == \"$JOB_ID\") | .prompt" | head -c 200)
-        if [ -n "$PROMPT" ] && [ "$PROMPT" != "null" ]; then
-            echo "  ✓ $JOB: prompt stored (${#PROMPT} chars)"
-        else
-            echo "  ✗ $JOB: prompt missing or empty"
-            exit 1
-        fi
-    fi
-done
+# Check deliver settings
+for job in jobs:
+    name = job.get("name", "")
+    if name not in target_names:
+        continue
+    deliver = job.get("deliver", "")
+    if name.endswith("Review") and deliver != "local":
+        print(f"  ✗ Review not 'local': {name} (deliver={deliver})")
+        all_ok = False
+    elif name.endswith("Critic") and deliver != "origin":
+        print(f"  ✗ Critic not 'origin': {name} (deliver={deliver})")
+        all_ok = False
 
-echo ""
-echo "=== ALL CHECKS PASSED ==="
-echo ""
-echo "Pipeline ready. Next steps:"
-echo "  - Reviews run silently (deliver=local)"
-echo "  - Critics notify only on SOUL.md changes (deliver=origin)"
-echo "  - Monitor: hermes cron list | grep -E '(Personality|Autonomy)'"
-echo "  - Manual test run: hermes cron run <JOB_ID>"
+if all_ok:
+    print("")
+    print("=== ALL CHECKS PASSED ===")
+    sys.exit(0)
+else:
+    print("")
+    print("=== VERIFICATION FAILED ===")
+    sys.exit(1)
+PY
