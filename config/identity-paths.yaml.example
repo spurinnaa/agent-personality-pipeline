@@ -14,6 +14,7 @@
 # autonomy_proposals_path: "autonomy-proposals.md"
 # personality_critic_log: "personality-critic-log.md"
 # autonomy_critic_log: "autonomy-critic-log.md"
+# pending_dir: "pending"  # critic writes <track>-<date>.patch and .verdict.json here for the apply gate
 
 # Alternative: files under memories/ (real deployment layout)
 # soul_path: "memories/SOUL.md"

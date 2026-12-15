@@ -46,17 +46,26 @@ Positive reactions ("good job", "I like it", "that's better", "👍", "❤️") 
 
 For EACH proposal: APPROVE or REJECT with brief reason.
 
-**Output Rules:**
+**You do NOT apply changes.** Do NOT edit `{IDENTITY_FILE}`, `{USER_PROFILE_FILE}` or `{MEMORY_FILE}`; read them only. A separate apply gate decides what reaches `{IDENTITY_FILE}`.
 
-- **Reject all / zero changes** → Respond exactly: `[SILENT]`
-- **Approve ≥1 change** → Apply to `{IDENTITY_FILE}`, then short final message (max 5 lines):
-  ```
-  Personality update: [what changed] — [brief reason]
-  ```
-  No process details. No "I approved because..." Just what + why.
+**Output files** (date = today's date in UTC, YYYY-MM-DD; create `{PENDING_DIR}` if missing):
 
-**After finishing:**
-- Log verdict with reasoning to `{PERSONALITY_CRITIC_LOG_FILE}` (append)
-- **Critic log MUST include: "Rule Applied: [Evidence Standards / Anti-Sycophancy / Change Quality / Stability Rules / Protected Sections]" for each proposal**
-- If approved, write backup note to `{MEMORY_FILE}` under "Personality Insights"
-- Deliver to origin (chat) — short msg if changes, [SILENT] if none
+1. ALWAYS write `{PENDING_DIR}/personality-<date>.verdict.json`, valid against the JSON Schema in `{VERDICT_SCHEMA_FILE}`:
+   ```json
+   {"track": "personality", "date": "<date>", "critic_model": "{CRITIC_MODEL}",
+    "patch_file": null,
+    "verdicts": [{"proposal_id": "<id from the proposals file>", "verdict": "REJECT",
+                  "rule": "<Evidence Standards|Anti-Sycophancy|Change Quality|Stability Rules|Protected Sections>",
+                  "section": "<section the change touches>", "reason": "<one sentence>"}]}
+   ```
+   `verdict` is exactly `"APPROVE"` or `"REJECT"`. If any verdict is APPROVE, `patch_file` is the string `"personality-<date>.patch"`; otherwise it is JSON `null`.
+   One entry per proposal. No proposals → `"verdicts": []` and `"patch_file": null`.
+2. ONLY if at least one proposal is APPROVED: write `{PENDING_DIR}/personality-<date>.patch`, a unified diff against `{IDENTITY_FILE}` that contains the approved changes and nothing else. If nothing is approved, write no patch and set `"patch_file": null`.
+
+**Chat output:** respond exactly `[SILENT]`, whatever the verdicts. The apply gate sends the notification after a change is really applied.
+
+**Critic log** (append to `{PERSONALITY_CRITIC_LOG_FILE}`):
+- Start the entry with a heading line `## <date> <HH:MM> UTC — Personality Change Critic`.
+- One line per proposal, with nothing else on it: `VERDICT: APPROVE proposal_id=<id> rule=<rule>` or `VERDICT: REJECT proposal_id=<id> rule=<rule>`.
+- **Critic log MUST include: "Rule Applied: [Evidence Standards / Anti-Sycophancy / Change Quality / Stability Rules / Protected Sections]" for each proposal**, followed by the reasoning on the next lines.
+- Under "Pending Patch", name the patch file, or "None (nothing approved)".

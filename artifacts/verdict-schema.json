@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "verdict-schema.json",
+  "title": "Critic verdict for one review cycle",
+  "description": "Written by the critic to pending/<track>-<date>.verdict.json. The apply gate treats a file that does not validate as REJECT for every proposal.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["track", "date", "critic_model", "patch_file", "verdicts"],
+  "properties": {
+    "track": {"enum": ["personality", "autonomy"]},
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "critic_model": {"type": "string", "minLength": 1},
+    "patch_file": {"type": ["string", "null"], "pattern": "^(personality|autonomy)-[0-9]{4}-[0-9]{2}-[0-9]{2}\\.patch$"},
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["proposal_id", "verdict", "rule", "section", "reason"],
+        "properties": {
+          "proposal_id": {"type": "string", "minLength": 1},
+          "verdict": {"enum": ["APPROVE", "REJECT"]},
+          "rule": {"enum": ["Evidence Standards", "Anti-Sycophancy", "Change Quality", "Stability Rules", "Protected Sections"]},
+          "section": {"type": "string"},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    }
+  },
+  "if": {"properties": {"verdicts": {"contains": {"properties": {"verdict": {"const": "APPROVE"}}, "required": ["verdict"]}}}},
+  "then": {"properties": {"patch_file": {"type": "string"}}},
+  "else": {"properties": {"patch_file": {"type": "null"}}}
+}

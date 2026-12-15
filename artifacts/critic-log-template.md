@@ -15,17 +15,18 @@ Each entry follows this structure:
 ```
 ## [YYYY-MM-DD HH:MM UTC] — [Personality|Autonomy] Change Critic
 
-**Verdict:** APPROVED | REJECTED
+VERDICT: APPROVE proposal_id=[id] rule=[rule]   (one line per proposal, or VERDICT: REJECT ...)
 **Proposal:** [summary of what was proposed]
+**Rule Applied:** [Evidence Standards / Anti-Sycophancy / Change Quality / Stability Rules / Protected Sections]
 **Reasoning:** [detailed explanation citing evidence]
 
 ### Evidence Cited
 - [session_id: msg_id] "quote"
 - [session_id: msg_id] "quote"
 
-### Changes Applied
+### Pending Patch
+- File: pending/[track]-[YYYY-MM-DD].patch (applied later by the apply gate, not by the critic)
 - Section: [section name]
-- Lines: [line range]
 - Diff: [summary of change]
 
 ---
@@ -34,15 +35,16 @@ Each entry follows this structure:
 
 ## 2026-12-08 07:00 UTC — Personality Change Critic
 
-**Verdict:** REJECTED
+VERDICT: REJECT proposal_id=P1 rule=Evidence Standards
 **Proposal:** Soften "Hard Rules — Never Do" to allow occasional dramatic expressions
+**Rule Applied:** Evidence Standards
 **Reasoning:** The proposal cites a single session where user used "wkwk" as evidence. Single anecdotes are insufficient per stability limits (evidence_threshold: repeated). The hard rule against dramatic expressions exists to prevent gradual permission creep. No repeated pattern demonstrated.
 
 ### Evidence Cited
 - [abc123: 45] "wkwk lucu banget"
 
-### Changes Applied
-- None (rejected)
+### Pending Patch
+- None (nothing approved)
 
 ---
 

@@ -55,6 +55,7 @@ if [ -f "$IDENTITY_PATHS_CONFIG" ]; then
     PERSONALITY_CRITIC_LOG_REL="personality-critic-log.md"
     AUTONOMY_CRITIC_LOG_REL="autonomy-critic-log.md"
     BASELINE_SOUL_REL="artifacts/soul-template.md"
+    PENDING_REL="pending"
     
     while IFS= read -r line; do
         case "$line" in
@@ -66,6 +67,7 @@ if [ -f "$IDENTITY_PATHS_CONFIG" ]; then
             PERSONALITY_CRITIC_LOG=*) val="${line#*=}"; PERSONALITY_CRITIC_LOG_REL="${val%\"}"; PERSONALITY_CRITIC_LOG_REL="${PERSONALITY_CRITIC_LOG_REL#\"}" ;;
             AUTONOMY_CRITIC_LOG=*) val="${line#*=}"; AUTONOMY_CRITIC_LOG_REL="${val%\"}"; AUTONOMY_CRITIC_LOG_REL="${AUTONOMY_CRITIC_LOG_REL#\"}" ;;
             BASELINE_SOUL_PATH=*) val="${line#*=}"; BASELINE_SOUL_REL="${val%\"}"; BASELINE_SOUL_REL="${BASELINE_SOUL_REL#\"}" ;;
+            PENDING_DIR=*) val="${line#*=}"; PENDING_REL="${val%\"}"; PENDING_REL="${PENDING_REL#\"}" ;;
         esac
     done < <(python3 - "$IDENTITY_PATHS_CONFIG" << 'PY'
 import yaml, sys
@@ -73,7 +75,7 @@ with open(sys.argv[1]) as f:
     data = yaml.safe_load(f) or {}
 for key in ["soul_path", "user_path", "memory_path", "proposals_path", 
             "autonomy_proposals_path", "personality_critic_log", 
-            "autonomy_critic_log", "baseline_soul_path"]:
+            "autonomy_critic_log", "baseline_soul_path", "pending_dir"]:
     val = data.get(key)
     if val:
         print(f'{key.upper()}="{val}"')
@@ -89,6 +91,7 @@ else
     PERSONALITY_CRITIC_LOG_REL="personality-critic-log.md"
     AUTONOMY_CRITIC_LOG_REL="autonomy-critic-log.md"
     BASELINE_SOUL_REL="artifacts/soul-template.md"
+    PENDING_REL="pending"
 fi
 
 # Resolve to absolute paths under MEMORY_DIR
@@ -105,6 +108,11 @@ AUTONOMY_PROPOSALS_FILE="$(resolve_mem "$AUTONOMY_PROPOSALS_REL")"
 PERSONALITY_CRITIC_LOG_FILE="$(resolve_mem "$PERSONALITY_CRITIC_LOG_REL")"
 AUTONOMY_CRITIC_LOG_FILE="$(resolve_mem "$AUTONOMY_CRITIC_LOG_REL")"
 BASELINE_SOUL_FILE="$REPO_ROOT/$BASELINE_SOUL_REL"
+# Critic output (patch + verdict JSON) waits here for the apply gate
+PENDING_DIR="$(resolve_mem "$PENDING_REL")"
+VERDICT_SCHEMA_FILE="$REPO_ROOT/artifacts/verdict-schema.json"
+# Escape a value for the replacement side of s|...|...| (| & and \ are special there)
+sed_esc() { printf '%s' "$1" | sed -e 's/[|&\\]/\\&/g'; }
 
 AGENT_NAME="${1:-YourAgent}"
 RUNTIME="${4:-Hermes}"
@@ -322,6 +330,9 @@ build_prompt() {
         -e "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g"
         -e "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g"
         -e "s/{REVIEW_WINDOW}/$REVIEW_WINDOW/g"
+        -e "s|{PENDING_DIR}|$(sed_esc "$PENDING_DIR")|g"
+        -e "s|{VERDICT_SCHEMA_FILE}|$(sed_esc "$VERDICT_SCHEMA_FILE")|g"
+        -e "s|{CRITIC_MODEL}|$(sed_esc "$CRITIC_MODEL")|g"
     )
     if [ "${#extra_exprs[@]}" -gt 0 ]; then
         for expr in "${extra_exprs[@]}"; do
