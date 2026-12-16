@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+import argparse, json, re, subprocess, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pipeline_config import load_config  # noqa: E402
+OK, REJECT = 0, 1
+HEAD = re.compile(r"^#{1,6}\s+(?P<title>.+?)\s*$")
+HUNK = re.compile(r"^@@\s+-\d+")
+RULES = {"Evidence Standards", "Anti-Sycophancy", "Change Quality", "Stability Rules", "Protected Sections"}
+REQ = ("proposal_id", "verdict", "rule", "section", "reason")
+def fail(msg, code=REJECT):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+def split_sections(text):
+    heads, bodies, cur = [], {"": []}, ""  # "" = text above the first heading, never editable
+    for line in text.split("\n"):
+        m = HEAD.match(line.strip())
+        if m:
+            cur = m.group("title").strip()
+            if cur in bodies:
+                return None, None
+            heads.append(cur)
+            bodies[cur] = [line]
+        else:
+            bodies[cur].append(line)
+    return heads, bodies
+def load_verdict(path, track):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        fail(f"error: verdict not valid JSON: {exc}")
+    if not isinstance(data, dict) or data.get("track") != track:
+        fail("error: verdict track mismatch")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(data.get("date", ""))):
+        fail("error: verdict date must be YYYY-MM-DD")
+    verdicts = data.get("verdicts")
+    if not isinstance(verdicts, list):
+        fail("error: verdicts must be a list")
+    seen = set()
+    for entry in verdicts:
+        if not isinstance(entry, dict):
+            fail("error: verdict entry must be an object")
+        for key in REQ:
+            if key not in entry or not isinstance(entry[key], str):
+                fail(f"error: verdict entry {key!r} missing or not text")
+        if entry["verdict"] not in ("APPROVE", "REJECT"):
+            fail("error: verdict must be APPROVE/REJECT")
+        if entry["rule"] not in RULES:
+            fail(f"error: unknown rule {entry['rule']!r}")
+        pid = entry["proposal_id"]
+        if pid in seen:
+            fail(f"error: duplicate proposal_id {pid!r}")
+        seen.add(pid)
+    approved = any(v["verdict"] == "APPROVE" for v in verdicts)
+    if approved and data.get("patch_file") is None:
+        fail("error: APPROVE without patch_file")
+    if not approved and data.get("patch_file") is not None:
+        fail("error: patch_file set but nothing approved")
+    return data
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--verdict", type=Path, required=True)
+    ap.add_argument("--patch", type=Path, required=True)
+    ap.add_argument("--identity", type=Path, required=True)
+    ap.add_argument("--config", type=Path, default=Path.cwd() / "config")
+    ap.add_argument("--track", choices=["personality", "autonomy"], required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    editable = set(load_config(a.config)["stability_limits"][a.track].get("editable_sections", []))
+    d = load_verdict(a.verdict, a.track)
+    patch_file = d.get("patch_file")
+    approved = any(v["verdict"] == "APPROVE" for v in d["verdicts"])
+    if not approved:
+        if patch_file is not None:
+            fail("error: patch_file set but nothing approved")
+        print("OK: nothing approved, nothing to apply")
+        return OK
+    expected = f"{a.track}-{d['date']}.patch"
+    if not isinstance(patch_file, str) or patch_file != expected:
+        fail(f"error: patch_file must be exactly {expected!r}")
+    if not a.patch.exists():
+        fail(f"error: patch file not found: {a.patch}")
+    try:
+        patch_text = a.patch.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        fail("error: patch is not valid utf-8")
+    patch_text = patch_text.replace("\r\n", "\n").replace("\r", "\n")
+    if not any(HUNK.match(line) for line in patch_text.split("\n")):
+        fail("error: patch contains no hunks")
+    if not a.identity.exists():
+        fail(f"error: identity file not found: {a.identity}")
+    orig = a.identity.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    oh, ob = split_sections(orig)
+    if oh is None:
+        fail("error: identity has duplicate section headings: ambiguous, rejected")
+    tmp = Path(tempfile.mkdtemp()) / "identity.copy"
+    tmp.write_text(orig, encoding="utf-8")
+    patch_tmp = Path(tempfile.mkdtemp()) / "patch.patch"
+    patch_tmp.write_text(patch_text, encoding="utf-8")
+    proc = subprocess.run(["patch", "--no-backup-if-mismatch", "--input", str(patch_tmp), str(tmp)],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        fail(f"error: patch did not apply:\n{proc.stdout}{proc.stderr}")
+    cand = tmp.read_text(encoding="utf-8")
+    ch, cb = split_sections(cand)
+    if ch is None:
+        fail("error: candidate has duplicate section headings: ambiguous, rejected")
+    if oh != ch:
+        print("REJECT: patch changes section headings")
+        return REJECT
+    for head in ["", *oh]:
+        if ob.get(head) != cb.get(head) and head not in editable:
+            print(f"REJECT: section {head!r} is not editable for {a.track}")
+            return REJECT
+    out_dir = a.out.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / Path(patch_file).name
+    out_file.write_text(cand, encoding="utf-8")
+    print(f"OK: {patch_file} applied to {out_file}")
+    return OK
+if __name__ == "__main__":
+    sys.exit(main())
