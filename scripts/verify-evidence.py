@@ -4,6 +4,7 @@
 Usage:
     verify-evidence.py --proposals FILE [--proposals FILE...]
     verify-evidence.py --proposals-dir DIR
+    verify-evidence.py --proposals FILE --state-db ~/.hermes/state.db   # outside the agent runtime
 
 Exit codes:
     0 - all citations valid
@@ -25,8 +26,11 @@ import argparse
 import re
 import sys
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import NamedTuple, Optional
+from urllib.parse import quote
 
 # Import hermes tools
 try:
@@ -216,6 +220,15 @@ def verify_citation(citation: Citation, session_search_func=None) -> Verificatio
     )
 
 
+def state_db_search(path: Path):
+    """A session_search stand-in that reads Hermes' state.db, opened read-only."""
+    def search(session_id: str) -> dict:
+        with closing(sqlite3.connect(f"file:{quote(str(path.resolve()))}?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT id, role, content FROM messages WHERE session_id = ?", (session_id,)).fetchall()
+        return {"messages": [{"id": i, "role": r, "content": c or ""} for i, r, c in rows]}
+    return search
+
+
 def parse_proposal_file(path: Path) -> list[Citation]:
     """Parse a proposal file and extract all citations."""
     text = path.read_text(encoding='utf-8')
@@ -228,6 +241,8 @@ def main():
                        help='Proposal file to verify (can repeat)')
     parser.add_argument('--proposals-dir', type=Path,
                        help='Directory containing proposal files')
+    parser.add_argument('--state-db', type=Path,
+                       help='read sessions from this state.db instead of hermes_tools')
     parser.add_argument('--verbose', '-v', action='store_true',
                        help='Print detailed verification results')
     args = parser.parse_args()
@@ -266,8 +281,9 @@ def main():
     
     # Verify each citation
     results = []
+    search = state_db_search(args.state_db) if args.state_db else None
     for citation in all_citations:
-        result = verify_citation(citation)
+        result = verify_citation(citation, search)
         results.append(result)
         if args.verbose or not result.valid:
             status = "✓" if result.valid else "✗"

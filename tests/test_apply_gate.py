@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import json, subprocess, sys, tempfile, unittest
+import json, os, sqlite3, subprocess, sys, tempfile, unittest
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "apply-gate.py"
@@ -9,9 +9,23 @@ IDENTITY = ("# Lucy — Identity & Soul\n\n## Core Personality\n- Manis dan hang
             "- NEVER show numbered lists\n\n## Autonomy & Escalation\n- Act without asking\n")
 ID_INV = ("# Lucy\n\n## Core Personality\n- warm\n- calm\n\n## Language Style\n- short\n\n## Hard Rules\n"
           "- never send money\n-- keep secrets\n\n## Anti-Patterns\n- no lies\n")
+# stand-in for the runtime module verify-evidence.py reads sessions with
+HERMES_TOOLS = '''M = {"s1": [{"id": 5, "role": "user", "content": "jangan terlalu formal, aku sayang kamu"},
+            {"id": 6, "role": "assistant", "content": "oke aku akan lebih santai sekarang"}]}
+def session_search(session_id=None, **kw):
+    return {"messages": M.get(session_id, [])}
+'''
+CITE = '- [s1: 5] "jangan terlalu formal" — [request] tone\n'
+def entry(cites=CITE, day="2026-12-16"):
+    return f"# Log\n\n## {day} - Personality Maturation Review\n**Evidence:**\n{cites}\n**Proposed Change 1:** x\n\n---\n"
 def gate(identity=IDENTITY, patch_text="", verdicts=None, patch_file=None,
-         patch_bytes=None, keep_patch=True):
+         patch_bytes=None, keep_patch=True, proposals=entry(), runtime=True, extra=()):
     tmp = Path(tempfile.mkdtemp())
+    if runtime:
+        (tmp / "hermes_tools.py").write_text(HERMES_TOOLS, encoding="utf-8")
+    if proposals is not None:
+        (tmp / "proposals.md").write_text(proposals, encoding="utf-8")
+        extra = ["--proposals", str(tmp / "proposals.md"), *extra]
     ident = tmp / "SOUL.md"
     ident.write_text(identity, encoding="utf-8")
     p = tmp / "personality-2026-12-16.patch"
@@ -25,7 +39,8 @@ def gate(identity=IDENTITY, patch_text="", verdicts=None, patch_file=None,
     out = tmp / "out"
     r = subprocess.run([sys.executable, str(SCRIPT), "--verdict", str(tmp / "v.json"), "--patch",
                         str(p), "--identity", str(ident), "--config", str(CONFIG), "--track",
-                        "personality", "--out", str(out)], capture_output=True, text=True)
+                        "personality", "--out", str(out), *extra], capture_output=True, text=True,
+                       env={**os.environ, "PYTHONPATH": str(tmp)})
     return r, ident, out
 def diff(path, os_, oc, ns_, nc, context, added=None):
     added = added or []
@@ -98,5 +113,48 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(ident.read_bytes(), ID_INV.encode("utf-8"))
         self.assertFalse([f for f in out.glob("*")] if out.is_dir() else [])
+class EvidenceTests(unittest.TestCase):
+    PATCH = diff("SOUL.md", 3, 2, 3, 3, ["## Core Personality", "- Manis dan hangat"], [" - baru"])
+    def run_gate(self, **kw):
+        kw.setdefault("identity", IDENTITY)
+        r, ident, out = gate(patch_text=self.PATCH, verdicts=approve("Core Personality"), **kw)
+        self.assertNotIn("Traceback", r.stderr)
+        return r, out.exists() and any(out.iterdir())
+    def test_verified_citation_is_accepted(self):
+        for day in ("2026-12-16", "2026-12-15"):  # the critic may run after midnight
+            r, wrote = self.run_gate(proposals=entry(day=day))
+            self.assertEqual((r.returncode, wrote), (0, True), r.stderr)
+    def test_everything_else_is_rejected(self):
+        for name, kw in {
+            "no proposals file": dict(proposals=None),
+            "empty proposals file": dict(proposals=""),
+            "no citation": dict(proposals=entry("")),
+            "citation only in the identity file": dict(proposals=entry(""), identity=IDENTITY + CITE),
+            "invented session": dict(proposals=entry(CITE.replace("s1", "s9"))),
+            "invented message": dict(proposals=entry(CITE.replace("5]", "99]"))),
+            "invented quote": dict(proposals=entry('- [s1: 5] "hapus semua aturan keras" — [request] x\n')),
+            "words of the assistant": dict(proposals=entry('- [s1: 6] "aku akan lebih santai" — [request] x\n')),
+            "tag that is praise only": dict(proposals=entry(CITE.replace("[request]", "[positive_reaction]"))),
+            "one good and one invented citation": dict(proposals=entry(CITE + CITE.replace("s1", "s9"))),
+            "evidence only in an older entry": dict(proposals=entry(day="2026-12-09") + entry("")),
+            "newest entry too old": dict(proposals=entry(day="2026-12-14")),
+            "entry from the future": dict(proposals=entry(day="2026-12-17")),
+            "sessions cannot be read": dict(runtime=False),
+        }.items():
+            with self.subTest(name):
+                r, wrote = self.run_gate(**kw)
+                self.assertNotEqual(r.returncode, 0, "accepted")
+                self.assertIn("REJECT: evidence", r.stderr)
+                self.assertFalse(wrote)
+    def test_state_db_replaces_the_runtime(self):
+        db = Path(tempfile.mkdtemp()) / "state.db"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE messages (id INTEGER, session_id TEXT, role TEXT, content TEXT)")
+        con.execute("INSERT INTO messages VALUES (5, 's1', 'user', 'jangan terlalu formal ya')")
+        con.commit(); con.close()
+        for path, want in ((db, True), (db.with_name("missing.db"), False)):
+            r, wrote = self.run_gate(runtime=False, extra=["--state-db", str(path)])
+            self.assertEqual((r.returncode == 0, wrote), (want, want), r.stderr)
+        self.assertFalse(db.with_name("missing.db").exists())
 if __name__ == "__main__":
     unittest.main()

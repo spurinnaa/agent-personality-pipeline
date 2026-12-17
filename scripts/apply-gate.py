@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse, json, re, subprocess, sys, tempfile
+from datetime import date as Date
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pipeline_config import load_config  # noqa: E402
@@ -9,6 +10,8 @@ HEAD = re.compile(r"^#{1,6}\s+(?P<title>.+?)\s*$")
 HUNK = re.compile(r"^@@\s+-\d+")
 RULES = {"Evidence Standards", "Anti-Sycophancy", "Change Quality", "Stability Rules", "Protected Sections"}
 REQ = ("proposal_id", "verdict", "rule", "section", "reason")
+ENTRY = re.compile(r"^## .*?(\d{4}-\d{2}-\d{2})", re.M)
+ASKED = re.compile(r'\]\s*"[^"]+"\s*[—–-]+\s*\[\s*(request|correction)\s*\]')  # tags that count as evidence
 def fail(msg, code=REJECT):
     print(msg, file=sys.stderr)
     sys.exit(code)
@@ -58,6 +61,33 @@ def load_verdict(path, track):
     if not approved and data.get("patch_file") is not None:
         fail("error: patch_file set but nothing approved")
     return data
+def evidence_problem(proposals, date, state_db=None):
+    """None if the review behind this verdict has verified evidence, else the reason.
+
+    The proposals log is append-only, so only the newest entry may speak for the
+    verdict, and only if it is from the same day or the day before (the critic may
+    run after midnight). verify-evidence.py checks every citation of that entry.
+    """
+    if proposals is None or not proposals.is_file():
+        return f"proposals file not found: {proposals}"
+    text = proposals.read_text(encoding="utf-8", errors="replace")
+    heads = list(ENTRY.finditer(text))
+    if not heads:
+        return "proposals file has no dated entry"
+    try:
+        age = (Date.fromisoformat(date) - Date.fromisoformat(heads[-1].group(1))).days
+    except ValueError as exc:
+        return f"bad date: {exc}"
+    if age not in (0, 1):
+        return f"newest proposals entry is from {heads[-1].group(1)}, the verdict is from {date}"
+    entry = text[heads[-1].start():]
+    if not ASKED.search(entry):
+        return "no citation tagged [request] or [correction]"
+    copy = Path(tempfile.mkdtemp()) / "entry.md"
+    copy.write_text(entry, encoding="utf-8")
+    cmd = [sys.executable, str(Path(__file__).resolve().parent / "verify-evidence.py"), "--proposals", str(copy)]
+    proc = subprocess.run(cmd + (["--state-db", str(state_db)] if state_db else []), capture_output=True, text=True)
+    return None if proc.returncode == 0 else "citation not verified: " + (proc.stdout + proc.stderr).strip()[-300:]
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--verdict", type=Path, required=True)
@@ -66,6 +96,8 @@ def main(argv=None):
     ap.add_argument("--config", type=Path, default=Path.cwd() / "config")
     ap.add_argument("--track", choices=["personality", "autonomy"], required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--proposals", type=Path, help="proposals log of this track; without it every approval is rejected")
+    ap.add_argument("--state-db", type=Path, help="Hermes state.db, read when session_search is not importable")
     a = ap.parse_args(argv)
     editable = set(load_config(a.config)["stability_limits"][a.track].get("editable_sections", []))
     d = load_verdict(a.verdict, a.track)
@@ -79,6 +111,9 @@ def main(argv=None):
     expected = f"{a.track}-{d['date']}.patch"
     if not isinstance(patch_file, str) or patch_file != expected:
         fail(f"error: patch_file must be exactly {expected!r}")
+    problem = evidence_problem(a.proposals, d["date"], a.state_db)
+    if problem:
+        fail(f"REJECT: evidence: {problem}")
     if not a.patch.exists():
         fail(f"error: patch file not found: {a.patch}")
     try:
