@@ -19,6 +19,7 @@ Exit codes: 0 pass/nothing, 1 over cap, 2 bad input, 3 off allowlist,
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 from gitfixtures import (
     DIFF_CAP,
     IDENTITY_FILES,
+    REPO_ROOT,
     SNAPSHOT_PATHS,
     append_lines,
     commit_count,
@@ -109,6 +111,17 @@ class CapBoundary(DiffCapTestCase):
         write(self.repo, "SOUL.md", "".join(text[6:]))
         proc = self.cap("--cap", "5")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+    def test_default_cap_comes_from_config(self):
+        config = self.root / "cfg"
+        shutil.copytree(REPO_ROOT / "config", config)
+        limits = config / "stability-limits.yaml.example"
+        limits.write_text(limits.read_text(encoding="utf-8").replace("max_lines_per_cycle: 40", "max_lines_per_cycle: 12"), encoding="utf-8")
+        append_lines(self.repo, "SOUL.md", 13)
+        self.assertEqual(self.cap("--dry-run").returncode, 0)
+        self.assertEqual(self.cap("--dry-run", "--config", str(config)).returncode, 1)
+        limits.write_text("general: {}", encoding="utf-8")
+        self.assertEqual(self.cap("--dry-run", "--config", str(config)).returncode, 2)
 
     def test_cap_is_configurable_upwards(self):
         append_lines(self.repo, "SOUL.md", 60)

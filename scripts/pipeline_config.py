@@ -36,6 +36,7 @@ STABILITY_REQUIRED: dict[str, dict[str, type]] = {
     },
     "general": {
         "max_lines_per_change": int,
+        "max_lines_per_cycle": int,
         "require_reversibility": bool,
         "require_backup_note": bool,
         "log_rejections": bool,
@@ -135,6 +136,16 @@ def validate_stability_values(data: dict[str, Any], path: Path) -> None:
             )
             sys.exit(2)
 
+    general = data["general"]
+    per_change, per_cycle = general["max_lines_per_change"], general["max_lines_per_cycle"]
+    if isinstance(per_change, bool) or isinstance(per_cycle, bool) or not 1 <= per_change <= per_cycle:
+        print(
+            f"stability-limits: need 1 <= max_lines_per_change <= max_lines_per_cycle "
+            f"(got {per_change} and {per_cycle}) ({path})",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
     # autonomy must have reject bias
     if data.get("autonomy", {}).get("critic_bias") != "reject":
         print("stability-limits: autonomy.critic_bias MUST be 'reject' ({path})", file=sys.stderr)
@@ -196,7 +207,8 @@ def print_summary(config: dict[str, Any]) -> None:
           f"bias={sl['personality']['critic_bias']}, evidence={sl['personality']['evidence_threshold']}")
     print(f"  autonomy: max_changes/week={sl['autonomy']['max_changes_per_week']}, "
           f"bias={sl['autonomy']['critic_bias']}, evidence={sl['autonomy']['evidence_threshold']}")
-    print(f"  general: max_lines_per_change={sl['general']['max_lines_per_change']}")
+    print(f"  general: max_lines_per_change={sl['general']['max_lines_per_change']}, "
+          f"max_lines_per_cycle={sl['general']['max_lines_per_cycle']}")
     print(f"model-pinning: {config['_meta']['model_path']}")
     print(f"  model={mp['model']}, provider={mp['provider']}")
     print(f"  critic_model={mp['critic_model']}, critic_provider={mp['critic_provider']}")

@@ -150,6 +150,9 @@ if echo "$CONFIG_JSON" | python3 -c "import sys, json; data=json.load(sys.stdin)
     REVIEW_WINDOW=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; data=json.load(sys.stdin); print(data['stability_limits']['general'].get('review_window_days', 7))")
 fi
 
+# Line caps, rendered into all four prompts; diff-cap.py and apply-gate.py read the same keys
+read -r MAX_LINES_PER_CHANGE MAX_LINES_PER_CYCLE < <(echo "$CONFIG_JSON" | python3 -c "import sys, json; g=json.load(sys.stdin)['stability_limits']['general']; print(g['max_lines_per_change'], g['max_lines_per_cycle'])")
+
 # Extract values from config JSON
 MODEL=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['model_pinning']['model'])")
 PROVIDER=$(echo "$CONFIG_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['model_pinning']['provider'])")
@@ -330,6 +333,8 @@ build_prompt() {
         -e "s|{PERSONALITY_CRITIC_LOG_FILE}|$PERSONALITY_CRITIC_LOG_FILE|g"
         -e "s|{AUTONOMY_CRITIC_LOG_FILE}|$AUTONOMY_CRITIC_LOG_FILE|g"
         -e "s/{REVIEW_WINDOW}/$REVIEW_WINDOW/g"
+        -e "s/{MAX_LINES_PER_CHANGE}/$MAX_LINES_PER_CHANGE/g"
+        -e "s/{MAX_LINES_PER_CYCLE}/$MAX_LINES_PER_CYCLE/g"
         -e "s|{PENDING_DIR}|$(sed_esc "$PENDING_DIR")|g"
         -e "s|{VERDICT_SCHEMA_FILE}|$(sed_esc "$VERDICT_SCHEMA_FILE")|g"
         -e "s|{CRITIC_MODEL}|$(sed_esc "$CRITIC_MODEL")|g"

@@ -243,6 +243,20 @@ class ConfigChangeChangesPromptTests(DeployRenderTestCase):
         self.assertNotIn("Max 2 changes this week", prompt2)
 
 
+class LineCapTests(DeployRenderTestCase):
+    def test_line_caps_come_from_config(self):
+        config = self.setup_temp_config({"general": {"max_lines_per_change": 7, "max_lines_per_cycle": 23}})
+        for job in ("Personality Maturation Review", "Personality Change Critic", "Autonomy Maturation Review", "Autonomy Change Critic"):
+            with self.subTest(job):
+                proc = self.deploy("Lucy", "--only", job, env_overrides={"CONFIG_DIR": str(config)})
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                prompt = self.get_rendered_prompt(job)
+                self.assertRegex(prompt, r"(?i)max 7 (changed )?lines")
+                self.assertNotIn("{MAX_LINES", prompt)
+                if "Critic" in job:
+                    self.assertIn("23 in the whole patch", prompt)
+
+
 class BrokenConfigExits2Tests(DeployRenderTestCase):
     """Broken/missing config must make deploy exit 2 with loader error."""
 
@@ -287,6 +301,7 @@ class BrokenConfigExits2Tests(DeployRenderTestCase):
               protected_sections: []
             general:
               max_lines_per_change: 10
+              max_lines_per_cycle: 40
               require_reversibility: true
               require_backup_note: true
               log_rejections: true

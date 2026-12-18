@@ -55,8 +55,10 @@ autonomy:
 
 # General Stability Rules
 general:
-  # All changes must be small and targeted
+  # All changes must be small and targeted. These two numbers live only here:
+  # the critic prompts, diff-cap.py and apply-gate.py all read them.
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   
   # Changes must be reversible
   require_reversibility: true

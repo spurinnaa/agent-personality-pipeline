@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import argparse, json, re, subprocess, sys, tempfile
+import argparse, difflib, json, re, subprocess, sys, tempfile
 from datetime import date as Date
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -88,6 +88,15 @@ def evidence_problem(proposals, date, state_db=None):
     cmd = [sys.executable, str(Path(__file__).resolve().parent / "verify-evidence.py"), "--proposals", str(copy)]
     proc = subprocess.run(cmd + (["--state-db", str(state_db)] if state_db else []), capture_output=True, text=True)
     return None if proc.returncode == 0 else "citation not verified: " + (proc.stdout + proc.stderr).strip()[-300:]
+def cap_problem(before, after, approved, general):
+    """Count the lines that really change: each place against the cap per change, the sum against the cap per cycle."""
+    per_change, per_cycle = general["max_lines_per_change"], general["max_lines_per_cycle"]
+    blocks = [(a2 - a1) + (b2 - b1) for op, a1, a2, b1, b2 in
+              difflib.SequenceMatcher(None, before.split("\n"), after.split("\n"), autojunk=False).get_opcodes() if op != "equal"]
+    if max(blocks, default=0) > per_change:
+        return f"one change touches {max(blocks)} lines (max {per_change})"
+    limit = min(per_cycle, per_change * approved)
+    return f"the patch touches {sum(blocks)} lines (max {limit} for {approved} approved)" if sum(blocks) > limit else None
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--verdict", type=Path, required=True)
@@ -99,10 +108,11 @@ def main(argv=None):
     ap.add_argument("--proposals", type=Path, help="proposals log of this track; without it every approval is rejected")
     ap.add_argument("--state-db", type=Path, help="Hermes state.db, read when session_search is not importable")
     a = ap.parse_args(argv)
-    editable = set(load_config(a.config)["stability_limits"][a.track].get("editable_sections", []))
+    limits = load_config(a.config)["stability_limits"]
+    editable = set(limits[a.track].get("editable_sections", []))
     d = load_verdict(a.verdict, a.track)
     patch_file = d.get("patch_file")
-    approved = any(v["verdict"] == "APPROVE" for v in d["verdicts"])
+    approved = sum(v["verdict"] == "APPROVE" for v in d["verdicts"])
     if not approved:
         if patch_file is not None:
             fail("error: patch_file set but nothing approved")
@@ -148,6 +158,9 @@ def main(argv=None):
         if ob.get(head) != cb.get(head) and head not in editable:
             print(f"REJECT: section {head!r} is not editable for {a.track}")
             return REJECT
+    problem = cap_problem(orig, cand, approved, limits["general"])
+    if problem:
+        fail(f"REJECT: size: {problem}")
     out_dir = a.out.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / Path(patch_file).name

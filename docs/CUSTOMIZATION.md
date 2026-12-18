@@ -122,6 +122,7 @@ autonomy:
 ```yaml
 general:
   max_lines_per_change: 10     # Max lines per change
+  max_lines_per_cycle: 40      # Max changed lines per patch / snapshot
   require_reversibility: true  # All changes must be revertible
   log_rejections: true         # Log all rejections
   prefer_stability: true       # Stability over agreeableness

@@ -75,6 +75,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -115,6 +116,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -148,6 +150,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -182,6 +185,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -219,6 +223,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -254,6 +259,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -289,6 +295,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: "yes"
   require_backup_note: true
   log_rejections: true
@@ -341,6 +348,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -375,6 +383,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -413,6 +422,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -451,6 +461,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -485,6 +496,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true
@@ -519,6 +531,7 @@ autonomy:
   protected_sections: ["Always Ask"]
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   require_backup_note: true
   log_rejections: true

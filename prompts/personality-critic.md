@@ -26,7 +26,7 @@ Positive reactions ("good job", "I like it", "that's better", "👍", "❤️") 
 **If a proposal's only evidence is positive reinforcement → REJECT with reason: "Insufficient evidence: only positive reactions cited (anti-sycophancy rule)."**
 
 ### Change Quality
-- [ ] Small and targeted (max 10 lines)
+- [ ] Small and targeted (max {MAX_LINES_PER_CHANGE} changed lines per proposal, {MAX_LINES_PER_CYCLE} in the whole patch)
 - [ ] Reversible
 - [ ] No identity conflict
 - [ ] Improves maturity/clarity/fit

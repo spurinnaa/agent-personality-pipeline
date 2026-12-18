@@ -14,7 +14,7 @@ away an unrelated pending edit in MEMORY.md.
 
 Usage:
     diff-cap.py [--repo DIR] [--cap N] [--protect PATH]... [--allow GLOB]...
-                [--dry-run] [--no-commit] [--json]
+                [--config DIR] [--dry-run] [--no-commit] [--json]
 
 Exit codes:
     0  within the cap (committed, unless --dry-run/--no-commit), or nothing to do
@@ -42,7 +42,7 @@ EXIT_BAD_INPUT = 2
 EXIT_OFF_ALLOWLIST = 3
 EXIT_GIT_FAILED = 4
 
-DEFAULT_CAP = 40
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 
 # Kept in lockstep with config/memory-gitignore by
 # tests/test_diff_cap.py::AllowlistAgreesWithGitignore.
@@ -257,7 +257,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Cap the size of a memory-dir change, then snapshot it.",
     )
     parser.add_argument("--repo", default=None, help="memory dir (default: $MEMORY_DIR or ~/.hermes)")
-    parser.add_argument("--cap", default=str(DEFAULT_CAP), help=f"max changed lines (default {DEFAULT_CAP})")
+    parser.add_argument("--cap", default=None, help="max changed lines (default: general.max_lines_per_cycle in stability-limits.yaml)")
+    parser.add_argument("--config", type=Path, default=CONFIG_DIR, help="config dir the default cap is read from")
     parser.add_argument("--protect", action="append", default=None, help="file restored on failure (repeatable)")
     parser.add_argument("--allow", action="append", default=None, help="glob allowed to be committed (repeatable)")
     parser.add_argument("--dry-run", action="store_true", help="report only, change nothing")
@@ -266,6 +267,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--author-name", default=DEFAULT_AUTHOR_NAME)
     parser.add_argument("--author-email", default=DEFAULT_AUTHOR_EMAIL)
     return parser
+
+
+def configured_cap(config_dir: Path) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from pipeline_config import load_config  # exits 2 with a reason when the config is broken
+
+    return load_config(config_dir)["stability_limits"]["general"]["max_lines_per_cycle"]
 
 
 def parse_cap(raw: str) -> int:
@@ -281,7 +289,7 @@ def parse_cap(raw: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    cap = parse_cap(args.cap)
+    cap = parse_cap(args.cap if args.cap is not None else configured_cap(args.config))
     protect = tuple(args.protect) if args.protect else DEFAULT_PROTECT
     allow = tuple(args.allow) if args.allow else DEFAULT_ALLOW
     repo_raw = args.repo or (Path.home() / ".hermes")

@@ -179,6 +179,7 @@ autonomy:
 
 general:
   max_lines_per_change: 10
+  max_lines_per_cycle: 40
   require_reversibility: true
   log_rejections: true
   prefer_stability: true

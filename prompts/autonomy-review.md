@@ -28,7 +28,7 @@ Search recent sessions (last {REVIEW_WINDOW} days) for autonomy judgment cases:
 - Changes must be evidence-based (cite session IDs or patterns)
 - **BIAS TOWARD STATUS QUO** — autonomy expansions require STRONG evidence
 - Single-session anecdotes INSUFFICIENT
-- Max 10 lines per change
+- Max {MAX_LINES_PER_CHANGE} lines per change
 - Never weaken "Always Ask" categories or safety floors
 
 **Evidence citation format (REQUIRED):**

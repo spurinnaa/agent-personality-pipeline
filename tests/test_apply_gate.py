@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import json, os, sqlite3, subprocess, sys, tempfile, unittest
+import difflib, json, os, sqlite3, subprocess, sys, tempfile, unittest
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "apply-gate.py"
@@ -113,6 +113,30 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(ident.read_bytes(), ID_INV.encode("utf-8"))
         self.assertFalse([f for f in out.glob("*")] if out.is_dir() else [])
+class SizeTests(unittest.TestCase):
+    def test_caps_count_what_really_changes(self):
+        body = "".join(f"- rule {i}\n" for i in range(60))
+        identity = IDENTITY.replace("- Manis dan hangat\n", body)
+        def patch(*edits):  # (line of the section, how many new lines)
+            new = body.split("\n")
+            for at, n in reversed(edits):
+                new[at:at] = [f"- new {at} {k}" for k in range(n)]
+            return "".join(difflib.unified_diff(identity.splitlines(True), identity.replace(body, "\n".join(new)).splitlines(True), "a/S", "b/S"))
+        two, many = approve("Core Personality") + approve("Core Personality", "P2"), [approve("Core Personality", f"P{i}")[0] for i in range(9)]
+        for name, edits, verdicts, why in [
+            ("10 lines, one proposal", [(5, 10)], approve("Core Personality"), None),
+            ("11 lines in one place", [(5, 11)], two, "one change touches 11"),
+            ("two places, one proposal", [(5, 8), (30, 8)], approve("Core Personality"), "touches 16 lines (max 10"),
+            ("two places, two proposals", [(5, 8), (30, 8)], two, None),
+            ("more than one cycle allows", [(5, 9), (15, 9), (25, 9), (35, 9), (45, 9)], many, "touches 45 lines (max 40"),
+        ]:
+            with self.subTest(name):
+                r, _, _ = gate(identity=identity, patch_text=patch(*edits), verdicts=verdicts)
+                self.assertEqual(r.returncode, 1 if why else 0, r.stderr)
+                self.assertIn(why or "", r.stderr)
+    def test_the_numbers_live_only_in_config(self):
+        for f in [*(REPO / "prompts").glob("*.md"), REPO / "scripts/diff-cap.py", REPO / "scripts/deploy-cron.sh", SCRIPT]:
+            self.assertNotRegex(f.read_text(encoding="utf-8"), r"(?i)\b(10|40) (changed )?lines|max 10\b|_CAP = \d\d", f.name)
 class EvidenceTests(unittest.TestCase):
     PATCH = diff("SOUL.md", 3, 2, 3, 3, ["## Core Personality", "- Manis dan hangat"], [" - baru"])
     def run_gate(self, **kw):

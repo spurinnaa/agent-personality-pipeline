@@ -26,7 +26,7 @@ Search recent sessions (last {REVIEW_WINDOW} days) for:
 - Prefer maturity, clarity, better fit over becoming more agreeable
 - Stable identity — no radical rewrites
 - Single-session anecdotes insufficient
-- Max 10 lines per change
+- Max {MAX_LINES_PER_CHANGE} lines per change
 
 **Evidence citation format (REQUIRED):**
 Every piece of evidence in the Evidence section MUST include:
