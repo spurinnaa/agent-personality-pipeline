@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import argparse, difflib, json, re, subprocess, sys, tempfile
+import argparse, difflib, json, os, re, subprocess, sys, tempfile
 from datetime import date as Date
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pipeline_config import load_config  # noqa: E402
 OK, REJECT = 0, 1
+BASELINE = Path("/var/lib/agent-personality-pipeline/soul-baseline.json")  # root-owned, see install-soul-baseline.sh
 HEAD = re.compile(r"^#{1,6}\s+(?P<title>.+?)\s*$")
 HUNK = re.compile(r"^@@\s+-\d+")
 RULES = {"Evidence Standards", "Anti-Sycophancy", "Change Quality", "Stability Rules", "Protected Sections"}
@@ -97,6 +98,33 @@ def cap_problem(before, after, approved, general):
         return f"one change touches {max(blocks)} lines (max {per_change})"
     limit = min(per_cycle, per_change * approved)
     return f"the patch touches {sum(blocks)} lines (max {limit} for {approved} approved)" if sum(blocks) > limit else None
+def integrity_problem(candidate, baseline, orig, cand):
+    """The IMMUTABLE regions of the candidate must match the pinned baseline.
+
+    Skipped only when there is nothing to protect: no baseline installed and no
+    marker in the file before or after the patch.
+    """
+    if not baseline.exists() and "IMMUTABLE:" not in orig + cand:
+        return None
+    checker = Path(__file__).resolve().parent / "soul-integrity-check.py"
+    proc = subprocess.run([sys.executable, str(checker), "--soul", str(candidate), "--baseline", str(baseline)],
+                          capture_output=True, text=True)
+    return None if proc.returncode == 0 else (proc.stdout + proc.stderr).strip()[-300:]
+def replace_file(path, data, expected):
+    """Write data in one step (temp file + os.replace); refuse if the file changed since it was read."""
+    path = path.resolve()  # keep a symlinked identity file a symlink
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".gate-")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, path.stat().st_mode & 0o777)
+        if path.read_bytes() != expected:
+            fail("error: identity file changed while the gate was running")
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--verdict", type=Path, required=True)
@@ -106,6 +134,8 @@ def main(argv=None):
     ap.add_argument("--track", choices=["personality", "autonomy"], required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--proposals", type=Path, help="proposals log of this track; without it every approval is rejected")
+    ap.add_argument("--baseline", type=Path, default=BASELINE, help="pinned hashes of the IMMUTABLE regions")
+    ap.add_argument("--apply", action="store_true", help="replace --identity with the accepted candidate")
     ap.add_argument("--state-db", type=Path, help="Hermes state.db, read when session_search is not importable")
     a = ap.parse_args(argv)
     limits = load_config(a.config)["stability_limits"]
@@ -135,7 +165,8 @@ def main(argv=None):
         fail("error: patch contains no hunks")
     if not a.identity.exists():
         fail(f"error: identity file not found: {a.identity}")
-    orig = a.identity.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    raw = a.identity.read_bytes()
+    orig = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     oh, ob = split_sections(orig)
     if oh is None:
         fail("error: identity has duplicate section headings: ambiguous, rejected")
@@ -161,11 +192,16 @@ def main(argv=None):
     problem = cap_problem(orig, cand, approved, limits["general"])
     if problem:
         fail(f"REJECT: size: {problem}")
+    problem = integrity_problem(tmp, a.baseline, orig, cand)
+    if problem:
+        fail(f"REJECT: integrity: {problem}")
     out_dir = a.out.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / Path(patch_file).name
     out_file.write_text(cand, encoding="utf-8")
-    print(f"OK: {patch_file} applied to {out_file}")
+    if a.apply:
+        replace_file(a.identity, (cand.replace("\n", "\r\n") if b"\r\n" in raw else cand).encode("utf-8"), raw)
+    print(f"OK: {patch_file} applied to {a.identity if a.apply else out_file}")
     return OK
 if __name__ == "__main__":
     sys.exit(main())

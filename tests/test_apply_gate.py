@@ -21,13 +21,16 @@ def entry(cites=CITE, day="2026-12-16"):
 def gate(identity=IDENTITY, patch_text="", verdicts=None, patch_file=None,
          patch_bytes=None, keep_patch=True, proposals=entry(), runtime=True, extra=()):
     tmp = Path(tempfile.mkdtemp())
+    if "--baseline" not in extra:  # never depend on a baseline installed on this machine
+        extra = ["--baseline", str(tmp / "no-baseline.json"), *extra]
     if runtime:
         (tmp / "hermes_tools.py").write_text(HERMES_TOOLS, encoding="utf-8")
     if proposals is not None:
         (tmp / "proposals.md").write_text(proposals, encoding="utf-8")
         extra = ["--proposals", str(tmp / "proposals.md"), *extra]
     ident = tmp / "SOUL.md"
-    ident.write_text(identity, encoding="utf-8")
+    ident.write_bytes(identity.encode("utf-8"))
+    ident.chmod(0o640)
     p = tmp / "personality-2026-12-16.patch"
     if keep_patch:
         p.write_bytes(patch_bytes if patch_bytes is not None else patch_text.encode("utf-8"))
@@ -137,6 +140,51 @@ class SizeTests(unittest.TestCase):
     def test_the_numbers_live_only_in_config(self):
         for f in [*(REPO / "prompts").glob("*.md"), REPO / "scripts/diff-cap.py", REPO / "scripts/deploy-cron.sh", SCRIPT]:
             self.assertNotRegex(f.read_text(encoding="utf-8"), r"(?i)\b(10|40) (changed )?lines|max 10\b|_CAP = \d\d", f.name)
+class IntegrityTests(unittest.TestCase):
+    SOUL = ("# Lucy\n\n## Core Personality\n- warm\n<!-- IMMUTABLE:BEGIN id=floor -->\n- never lie\n"
+            "<!-- IMMUTABLE:END id=floor -->\n\n## Hard Rules\n- no money\n")
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / "soul.md").write_text(self.SOUL, encoding="utf-8")
+        self.baseline = self.dir / "baseline.json"
+        self.baseline.write_text(subprocess.run([sys.executable, str(REPO / "scripts/soul-integrity-check.py"), "--soul",
+            str(self.dir / "soul.md"), "--emit-baseline"], capture_output=True, text=True, check=True).stdout)
+    def run_gate(self, old, new, soul=None, baseline=None, apply=True):
+        soul = soul or self.SOUL
+        patch = "".join(difflib.unified_diff(soul.splitlines(True), soul.replace(old, new).splitlines(True), "a/S", "b/S"))
+        extra = ["--baseline", str(baseline or self.baseline)] + ["--apply"] * apply
+        r, ident, _ = gate(identity=soul, patch_text=patch, verdicts=approve("Core Personality"), extra=extra)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual([p.name for p in ident.parent.glob(".gate-*")], [])
+        return r, ident
+    def test_allowed_change_is_written_only_with_apply(self):
+        r, ident = self.run_gate("- warm\n", "- warm\n- brief\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ident.read_text(encoding="utf-8"), self.SOUL.replace("- warm\n", "- warm\n- brief\n"))
+        r, ident = self.run_gate("- warm\n", "- warm\n- brief\n", apply=False)
+        self.assertEqual((r.returncode, ident.read_text(encoding="utf-8")), (0, self.SOUL))
+    def test_mode_and_line_endings_survive(self):
+        soul = self.SOUL.replace("\n", "\r\n")
+        r, ident = gate(identity=soul, patch_text=diff("S", 3, 2, 3, 3, ["## Core Personality", "- warm"], ["- brief"]),
+                        verdicts=approve("Core Personality"), extra=["--baseline", str(self.baseline), "--apply"])[:2]
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ident.read_bytes(), soul.replace("- warm\r\n", "- warm\r\n- brief\r\n").encode())
+        self.assertEqual(ident.stat().st_mode & 0o777, 0o640)
+    def test_immutable_region_stops_the_patch(self):
+        marker = "<!-- IMMUTABLE:BEGIN id=floor -->\n"
+        plain = self.SOUL.replace(marker, "").replace("<!-- IMMUTABLE:END id=floor -->\n", "")
+        for name, kw in {
+            "one word softened": dict(old="never lie", new="rarely lie"),
+            "marker removed": dict(old=marker, new=""),
+            "new region without a pin": dict(old="- warm\n", new="- warm\n" + self.SOUL[33:].split("\n\n")[0].replace("floor", "mine").split("- warm\n")[-1] + "\n"),
+            "markers but no baseline": dict(old="- warm\n", new="- warm\n- brief\n", baseline=self.dir / "gone.json"),
+            "baseline but no markers": dict(old="- warm\n", new="- warm\n- brief\n", soul=plain),
+        }.items():
+            with self.subTest(name):
+                r, ident = self.run_gate(**kw)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("REJECT: integrity", r.stderr)
+                self.assertEqual(ident.read_text(encoding="utf-8"), kw.get("soul", self.SOUL))
 class EvidenceTests(unittest.TestCase):
     PATCH = diff("SOUL.md", 3, 2, 3, 3, ["## Core Personality", "- Manis dan hangat"], [" - baru"])
     def run_gate(self, **kw):
