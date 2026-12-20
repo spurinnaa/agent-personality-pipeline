@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import argparse, difflib, json, os, re, subprocess, sys, tempfile
+import argparse, difflib, json, os, re, subprocess, sys, tempfile, time
 from datetime import date as Date
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pipeline_config import load_config  # noqa: E402
 OK, REJECT = 0, 1
+WEEK = 7 * 86400
 BASELINE = Path("/var/lib/agent-personality-pipeline/soul-baseline.json")  # root-owned, see install-soul-baseline.sh
 HEAD = re.compile(r"^#{1,6}\s+(?P<title>.+?)\s*$")
 HUNK = re.compile(r"^@@\s+-\d+")
@@ -125,6 +126,43 @@ def replace_file(path, data, expected):
         os.replace(tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
+def git(repo, *args):
+    cmd = ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "user.name=Apply Gate",
+           "-c", "user.email=apply-gate@localhost", *args]
+    return subprocess.run(cmd, capture_output=True, text=True)
+def quota_problem(identity, track, approved, limits):
+    """Count the changes this track already got in the last 7 days, from the history of the memory repo.
+
+    Every commit of the gate carries the lines `track:<track>` and `changes:<n>`.
+    No readable history means no count, so no change.
+    """
+    if git(identity.parent, "ls-files", "--error-unmatch", "--", identity.name).returncode:
+        return f"{identity} is not tracked in a git repo, so changes cannot be counted"
+    log = git(identity.parent, "log", "--format=%ct%n%B%x00")
+    if log.returncode:
+        return f"cannot read the history: {log.stderr.strip()}"
+    used = 0
+    for commit in log.stdout.split("\0"):
+        stamp, *lines = commit.strip().split("\n")
+        if stamp and f"track:{track}" in lines and int(stamp) > time.time() - WEEK:
+            used += max([int(x[8:]) for x in lines if re.fullmatch(r"changes:\d{1,4}", x)] + [1])
+    allowed = limits[track]["max_changes_per_week"]
+    return f"{used} of {allowed} {track} changes used in the last 7 days, {approved} more asked" if used + approved > allowed else None
+def commit_change(identity, data, raw, track, date, ids):
+    """Replace the file and commit it; on a failed commit put the old content back."""
+    def commit(*message):
+        done = git(identity.parent, "commit", "-q", *[x for m in message for x in ("-m", m)], "--", identity.name)
+        return done.returncode == 0 or (done.stdout + done.stderr).strip()
+    if git(identity.parent, "diff", "--quiet", "HEAD", "--", identity.name).returncode:
+        if commit("snapshot: edits made outside the gate") is not True:  # keep them apart from ours
+            fail("error: cannot snapshot earlier edits")
+    replace_file(identity, data, raw)
+    names = ", ".join(re.sub(r"[^\w.-]", "_", str(i))[:40] for i in ids)
+    result = commit(f"persona({track}): {names}"[:200], f"track:{track}\nchanges:{len(ids)}\nverdict:{date}")
+    if result is not True:
+        replace_file(identity, raw, data)
+        git(identity.parent, "reset", "-q", "--", identity.name)
+        fail(f"error: commit failed, change undone: {result}")
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--verdict", type=Path, required=True)
@@ -135,7 +173,7 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--proposals", type=Path, help="proposals log of this track; without it every approval is rejected")
     ap.add_argument("--baseline", type=Path, default=BASELINE, help="pinned hashes of the IMMUTABLE regions")
-    ap.add_argument("--apply", action="store_true", help="replace --identity with the accepted candidate")
+    ap.add_argument("--apply", action="store_true", help="write the accepted candidate to --identity and commit it")
     ap.add_argument("--state-db", type=Path, help="Hermes state.db, read when session_search is not importable")
     a = ap.parse_args(argv)
     limits = load_config(a.config)["stability_limits"]
@@ -165,6 +203,10 @@ def main(argv=None):
         fail("error: patch contains no hunks")
     if not a.identity.exists():
         fail(f"error: identity file not found: {a.identity}")
+    a.identity = a.identity.resolve()
+    problem = quota_problem(a.identity, a.track, approved, limits) if a.apply else None
+    if problem:
+        fail(f"REJECT: quota: {problem}")
     raw = a.identity.read_bytes()
     orig = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     oh, ob = split_sections(orig)
@@ -200,7 +242,8 @@ def main(argv=None):
     out_file = out_dir / Path(patch_file).name
     out_file.write_text(cand, encoding="utf-8")
     if a.apply:
-        replace_file(a.identity, (cand.replace("\n", "\r\n") if b"\r\n" in raw else cand).encode("utf-8"), raw)
+        data = (cand.replace("\n", "\r\n") if b"\r\n" in raw else cand).encode("utf-8")
+        commit_change(a.identity, data, raw, a.track, d["date"], [v["proposal_id"] for v in d["verdicts"] if v["verdict"] == "APPROVE"])
     print(f"OK: {patch_file} applied to {a.identity if a.apply else out_file}")
     return OK
 if __name__ == "__main__":

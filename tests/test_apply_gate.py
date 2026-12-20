@@ -39,6 +39,9 @@ def gate(identity=IDENTITY, patch_text="", verdicts=None, patch_file=None,
     if patch_file is None and verdicts and any(x.get("verdict") == "APPROVE" for x in verdicts):
         v["patch_file"] = "personality-2026-12-16.patch"
     (tmp / "v.json").write_text(json.dumps(v), encoding="utf-8")
+    if "--apply" in extra:
+        for args in (["init", "-q"], ["add", ident.name], ["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "base"]):
+            subprocess.run(["git", "-C", str(tmp), *args], check=True)
     out = tmp / "out"
     r = subprocess.run([sys.executable, str(SCRIPT), "--verdict", str(tmp / "v.json"), "--patch",
                         str(p), "--identity", str(ident), "--config", str(CONFIG), "--track",
