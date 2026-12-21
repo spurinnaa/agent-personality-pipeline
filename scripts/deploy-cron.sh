@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deploy all 4 cron jobs for the personality pipeline
+# Deploy the cron jobs for the personality pipeline: 4 LLM jobs and 2 apply-gate jobs
 # Usage: ./deploy-cron.sh [AGENT_NAME] [IDENTITY_FILE] [USER_PROFILE_FILE] [RUNTIME]
 #        ./deploy-cron.sh --dry-run [same args...]
 #        ./deploy-cron.sh --only "Personality Change Critic" [same args...]
@@ -256,7 +256,7 @@ JOB_EXTRA_EXPRS["Personality Maturation Review"]="s|{PERSONALITY_PROPOSALS_FILE}
 
 JOB_SCHEDULE["Personality Change Critic"]="0 7 * * 0"
 JOB_PROMPT_FILE["Personality Change Critic"]="$REPO_ROOT/prompts/personality-critic.md"
-JOB_DELIVER["Personality Change Critic"]="origin"
+JOB_DELIVER["Personality Change Critic"]="local"
 
 JOB_SCHEDULE["Autonomy Maturation Review"]="0 21 */3 * *"
 JOB_PROMPT_FILE["Autonomy Maturation Review"]="$REPO_ROOT/prompts/autonomy-review.md"
@@ -265,7 +265,10 @@ JOB_EXTRA_EXPRS["Autonomy Maturation Review"]="s|{AUTONOMY_PROPOSALS_FILE}|$AUTO
 
 JOB_SCHEDULE["Autonomy Change Critic"]="0 22 */3 * *"
 JOB_PROMPT_FILE["Autonomy Change Critic"]="$REPO_ROOT/prompts/autonomy-critic.md"
-JOB_DELIVER["Autonomy Change Critic"]="origin"
+JOB_DELIVER["Autonomy Change Critic"]="local"
+
+# The gate jobs run no LLM. Every 30 minutes they look for a fresh verdict; only they may message the user.
+GATE_SCHEDULE="5,35 * * * *"
 
 # Extra expressions for critic jobs (arrays, not strings)
 JOB_EXTRA_EXPRS_PERSONALITY_CRITIC=(
@@ -289,7 +292,7 @@ JOB_EXTRA_EXPRS_AUTONOMY_CRITIC=(
 )
 
 # Filter jobs if --only specified
-JOB_NAMES=("Personality Maturation Review" "Personality Change Critic" "Autonomy Maturation Review" "Autonomy Change Critic")
+JOB_NAMES=("Personality Maturation Review" "Personality Change Critic" "Autonomy Maturation Review" "Autonomy Change Critic" "Personality Apply Gate" "Autonomy Apply Gate")
 if [ -n "$ONLY_JOB" ]; then
     FOUND=0
     for name in "${JOB_NAMES[@]}"; do
@@ -311,7 +314,7 @@ find_job_id() {
     local name="$1"
     hermes cron list 2>/dev/null | awk -v name="$name" '
         /^[[:space:]]*[0-9a-f]{12} \[/ { id=$1 }
-        $1=="Name:" && $2==name { print id; exit }
+        $1=="Name:" { sub(/^[[:space:]]*Name:[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); if ($0 == name) { print id; exit } }
     '
 }
 
@@ -446,8 +449,48 @@ deploy_cron() {
     fi
 }
 
+# Write a script the runtime can start; it only runs scripts from its own scripts dir
+write_job_script() {
+    local dir="${HERMES_HOME:-$HOME/.hermes}/scripts" name="$1"
+    shift
+    mkdir -p "$dir"
+    {
+        echo '#!/bin/bash'
+        echo '# Written by deploy-cron.sh. No LLM runs here.'
+        printf 'exec python3'
+        printf ' %q' "$@"
+        echo
+    } > "$dir/$name"
+}
+
+# Deploy or update a gate job: a script job, whose stdout is the notification
+deploy_gate() {
+    local name="$1" track="$2" proposals="$3"
+    local script="apply-gate-$track.sh" existing_id
+    local -a job=(--script "$script" --no-agent --deliver origin --workdir "$MEMORY_DIR")
+    echo "Deploying: $name ($GATE_SCHEDULE)"
+    existing_id="$(find_job_id "$name")"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  [DRY-RUN] Would write $script and $([ -n "$existing_id" ] && echo update || echo create) the job"
+        return 0
+    fi
+    mkdir -p "$PENDING_DIR"
+    write_job_script "$script" "$REPO_ROOT/scripts/gate-job.py" --track "$track" --pending "$PENDING_DIR" \
+        --identity "$IDENTITY_FILE" --proposals "$proposals" --config "$CONFIG_DIR" \
+        --log "$MEMORY_DIR/apply-gate.log" --state-db "${HERMES_HOME:-$HOME/.hermes}/state.db"
+    if [ -n "$existing_id" ]; then
+        hermes cron edit "$existing_id" --schedule "$GATE_SCHEDULE" "${job[@]}"
+    else
+        hermes cron create "$GATE_SCHEDULE" --name "$name" "${job[@]}"
+    fi
+}
+
 # Deploy each job
 for name in "${JOB_NAMES[@]}"; do
+    case "$name" in
+        "Personality Apply Gate") deploy_gate "$name" personality "$PERSONALITY_PROPOSALS_FILE"; continue ;;
+        "Autonomy Apply Gate") deploy_gate "$name" autonomy "$AUTONOMY_PROPOSALS_FILE"; continue ;;
+    esac
     # Select the right extra expressions array
     case "$name" in
         "Personality Change Critic")

@@ -190,6 +190,7 @@ does not depend on the agent behaving. Three scripts, no daemon:
 | Script | What it does |
 |--------|--------------|
 | `scripts/init-memory-repo.sh [DIR]` | Gives the memory dir its own git repo. `.gitignore` denies everything and re-allows only the identity files — `memories/_config/`, `.env`, `auth.json`, `state.db` never enter history. Refuses to nest inside a repo that already tracks the dir. |
+| `scripts/gate-job.py` | Cron step after the critic, no LLM: runs `apply-gate.py` on a fresh verdict and notifies only after a real commit. Deployed by `deploy-cron.sh` |
 | `scripts/diff-cap.py [--repo DIR]` | Commits the pending identity-file change **only if** it touches ≤ 40 changed lines. Over the cap: reports, restores the protected files from HEAD, commits nothing, exits 1. `--dry-run` reports without restoring; `--json` for machines. |
 | `scripts/rollback.sh [--repo DIR] [--steps N]` | Undoes snapshots with `git revert`, not `git reset --hard` — the bad snapshot stays in history for audit. Refuses to revert a commit that touched paths outside the allowlist. |
 

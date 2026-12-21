@@ -71,6 +71,8 @@ class DeployRenderTestCase(unittest.TestCase):
             "    parser.add_argument('--name')\n"
             "    parser.add_argument('--deliver')\n"
             "    parser.add_argument('--workdir')\n"
+            "    parser.add_argument('--script')\n"
+            "    parser.add_argument('--no-agent', action='store_true')\n"
             "    parser.add_argument('--skill', action='append')\n"
             "    parser.add_argument('--enabled-toolsets')\n"
             "    args = parser.parse_args(sys.argv[3:])\n"
@@ -84,7 +86,7 @@ class DeployRenderTestCase(unittest.TestCase):
             "        'workdir': args.workdir,\n"
             "    }\n"
             "    save_jobs(jobs)\n"
-            "    log_action('create', job_id=new_id, name=args.name, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt)\n"
+            "    log_action('create', job_id=new_id, name=args.name, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt, script=args.script, no_agent=args.no_agent)\n"
             "    print(f'Created job {new_id}')\n"
             "def cron_edit():\n"
             "    import argparse\n"
@@ -94,6 +96,8 @@ class DeployRenderTestCase(unittest.TestCase):
             "    parser.add_argument('--prompt')\n"
             "    parser.add_argument('--deliver')\n"
             "    parser.add_argument('--workdir')\n"
+            "    parser.add_argument('--script')\n"
+            "    parser.add_argument('--no-agent', action='store_true')\n"
             "    parser.add_argument('--skill', action='append')\n"
             "    parser.add_argument('--clear-skills', action='store_true')\n"
             "    args = parser.parse_args(sys.argv[3:])\n"
@@ -103,7 +107,7 @@ class DeployRenderTestCase(unittest.TestCase):
             "        jobs[args.job_id]['deliver'] = args.deliver\n"
             "        jobs[args.job_id]['workdir'] = args.workdir\n"
             "        save_jobs(jobs)\n"
-            "        log_action('edit', job_id=args.job_id, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt)\n"
+            "        log_action('edit', job_id=args.job_id, name=jobs[args.job_id]['name'], schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt, script=args.script, no_agent=args.no_agent)\n"
             "        print(f'Updated job {args.job_id}')\n"
             "    else:\n"
             "        print(f'Job {args.job_id} not found', file=sys.stderr)\n"
@@ -137,6 +141,7 @@ class DeployRenderTestCase(unittest.TestCase):
         env = dict(os.environ)
         env["PATH"] = f"{self.bin}{os.pathsep}{env.get('PATH', '')}"
         env["MEMORY_DIR"] = str(self.memory)
+        env["HERMES_HOME"] = str(self.memory)
         env["OPENROUTER_API_KEY"] = "test-openrouter-key"
         env["ANTHROPIC_API_KEY"] = "test-anthropic-key"
         env["GIT_CONFIG_GLOBAL"] = os.devnull

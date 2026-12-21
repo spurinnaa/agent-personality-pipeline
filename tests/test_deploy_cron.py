@@ -156,6 +156,8 @@ class DeployTestCase(unittest.TestCase):
             "    parser.add_argument('--name')\n"
             "    parser.add_argument('--deliver')\n"
             "    parser.add_argument('--workdir')\n"
+            "    parser.add_argument('--script')\n"
+            "    parser.add_argument('--no-agent', action='store_true')\n"
             "    parser.add_argument('--skill', action='append')\n"
             "    parser.add_argument('--enabled-toolsets')\n"
             "    args = parser.parse_args(sys.argv[3:])\n"
@@ -170,7 +172,7 @@ class DeployTestCase(unittest.TestCase):
             "        'workdir': args.workdir,\n"
             "    }\n"
             "    save_jobs(jobs)\n"
-            "    log_action('create', job_id=new_id, name=args.name, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt)\n"
+            "    log_action('create', job_id=new_id, name=args.name, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt, script=args.script, no_agent=args.no_agent)\n"
             "    print(f'Created job {new_id}')\n"
             "def cron_edit():\n"
             "    import argparse\n"
@@ -180,6 +182,8 @@ class DeployTestCase(unittest.TestCase):
             "    parser.add_argument('--prompt')\n"
             "    parser.add_argument('--deliver')\n"
             "    parser.add_argument('--workdir')\n"
+            "    parser.add_argument('--script')\n"
+            "    parser.add_argument('--no-agent', action='store_true')\n"
             "    parser.add_argument('--skill', action='append')\n"
             "    parser.add_argument('--clear-skills', action='store_true')\n"
             "    args = parser.parse_args(sys.argv[3:])\n"
@@ -189,7 +193,7 @@ class DeployTestCase(unittest.TestCase):
             "        jobs[args.job_id]['deliver'] = args.deliver\n"
             "        jobs[args.job_id]['workdir'] = args.workdir\n"
             "        save_jobs(jobs)\n"
-            "        log_action('edit', job_id=args.job_id, schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt)\n"
+            "        log_action('edit', job_id=args.job_id, name=jobs[args.job_id]['name'], schedule=args.schedule, deliver=args.deliver, workdir=args.workdir, prompt=args.prompt, script=args.script, no_agent=args.no_agent)\n"
             "        print(f'Updated job {args.job_id}')\n"
             "    else:\n"
             "        print(f'Job {args.job_id} not found', file=sys.stderr)\n"
@@ -223,6 +227,7 @@ class DeployTestCase(unittest.TestCase):
         env = git_env()
         env["PATH"] = f"{self.bin}{os.pathsep}{env.get('PATH', '')}"
         env["MEMORY_DIR"] = str(self.memory)
+        env["HERMES_HOME"] = str(self.memory)
         # Allow test to inject identity paths config
         if env_overrides:
             env.update(env_overrides)
@@ -251,13 +256,21 @@ class DeploysAllFourJobs(DeployTestCase):
         proc = self.deploy("Lucy")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
-    def test_four_jobs_created_or_updated(self):
+    def test_every_job_created_or_updated(self):
         self.deploy("Lucy")
-        # Should have 4 create calls (jobs don't exist in fixture initially? Actually they do)
-        # The fixture has 4 jobs, so they should be updated, not created
-        creates = self.create_calls()
-        edits = self.edit_calls()
-        self.assertEqual(len(creates) + len(edits), 4)
+        # The 4 LLM jobs of the fixture are updated in place, the 2 gate jobs are new
+        self.assertEqual([c["name"] for c in self.create_calls()], ["Personality Apply Gate", "Autonomy Apply Gate"])
+        self.assertEqual(len(self.edit_calls()), 4)
+
+    def test_gate_jobs_run_a_script_and_are_the_only_ones_to_notify(self):
+        self.deploy("Lucy")
+        for job in self.invocations():
+            gate = job["name"].endswith("Apply Gate")
+            self.assertEqual((job["no_agent"], job["deliver"]), (True, "origin") if gate else (False, "local"), job["name"])
+            if gate:
+                script = self.memory / "scripts" / job["script"]
+                proc = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=git_env())
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))  # nothing pending: silent
 
     def test_every_job_gets_the_memory_dir_as_workdir(self):
         self.deploy("Lucy")
@@ -293,7 +306,7 @@ class DeploysAllFourJobs(DeployTestCase):
     def test_works_from_an_unrelated_working_directory(self):
         proc = self.deploy("Lucy", cwd=self.root)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(len(self.invocations()), 4)
+        self.assertEqual(len(self.invocations()), 6)
 
 
 class ExplicitPathsStillWin(DeployTestCase):
@@ -436,9 +449,9 @@ class OnlyFlagAndDryRun(DeployTestCase):
     def test_dry_run_shows_what_would_happen(self):
         proc = self.deploy("Lucy", "--dry-run")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        # Should show dry-run info for all 4 jobs
-        self.assertIn("[DRY-RUN] Would create job", proc.stdout)
-        self.assertEqual(proc.stdout.count("[DRY-RUN] Would create job"), 4)
+        # The 4 known jobs are recognised by name, the 2 gate jobs are new
+        self.assertEqual(proc.stdout.count("[DRY-RUN] Would update job"), 4)
+        self.assertEqual(proc.stdout.count("and create the job"), 2)
 
 
 if __name__ == "__main__":
