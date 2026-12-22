@@ -29,6 +29,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 HOME = Path(os.environ.get("HERMES_HOME", "/home/ubuntu/.hermes"))
+# The line both critic prompts prescribe; a list dash or backticks around it are tolerated
+VERDICT_LINE = re.compile(r"(?:- )?`?VERDICT: (APPROVE|REJECT) proposal_id=(\S+) rule=[^`]*[^`\s]`?")
 TRACKS = (
     ("personality", "personality-proposals.md", "personality-critic-log.md"),
     ("autonomy", "autonomy-proposals.md", "autonomy-critic-log.md"),
@@ -52,21 +54,21 @@ def count_proposals(text: str, date: str) -> int:
 
 
 def count_verdicts(text: str, date: str) -> tuple[int, int] | None:
-    """Approved/rejected counts from 'Decision:'/'Verdict:' lines of the date's blocks.
+    """Approved/rejected counts from the critic's `VERDICT: ... proposal_id=... rule=...` lines.
 
-    '(N changes)' on a line counts N; otherwise each token counts once.
+    Prose is never counted, so "not approved" is not an approval. A proposal that
+    is judged twice on the same date counts once, with the last verdict.
     """
-    approved = rejected = 0
+    verdicts: dict[str, str] = {}
     for block in blocks_for(text, date):
         for line in block.splitlines():
-            low = line.lower()
-            if not ("verdict" in low or "decision" in low or re.match(r"#{2,4}\s*Change \d", line)):
-                continue
-            multi = re.search(r"\((\d+) changes?\)", low)
-            weight = int(multi.group(1)) if multi else 1
-            approved += weight * len(re.findall(r"APPROV", line.upper()))
-            rejected += weight * len(re.findall(r"REJECT", line.upper()))
-    return (approved, rejected) if approved or rejected else None
+            match = VERDICT_LINE.fullmatch(line.strip())
+            if match:
+                verdicts[match.group(2)] = match.group(1)
+    if not verdicts:
+        return None
+    approved = sum(v == "APPROVE" for v in verdicts.values())
+    return approved, len(verdicts) - approved
 
 
 def in_window(stamp: str, date: str) -> bool:
