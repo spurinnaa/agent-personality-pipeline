@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import tempfile
 import textwrap
@@ -261,6 +262,18 @@ class DeploysAllFourJobs(DeployTestCase):
         # The 4 LLM jobs of the fixture are updated in place, the 2 gate jobs are new
         self.assertEqual([c["name"] for c in self.create_calls()], ["Personality Apply Gate", "Autonomy Apply Gate"])
         self.assertEqual(len(self.edit_calls()), 4)
+
+    def test_schedules_come_from_config(self):
+        config = self.root / "config"
+        shutil.copytree(REPO_ROOT / "config", config)
+        example = config / "cron-schedules.yaml.example"
+        example.write_text(example.read_text().replace('"0 7 * * 0"', '"10 8 * * 1"').replace('"5,35 * * * *"', '"7 * * * *"'))
+        self.deploy("Lucy", env_overrides={"CONFIG_DIR": str(config)})
+        jobs = {job["name"]: job["schedule"] for job in self.invocations()}
+        self.assertEqual(jobs["Personality Change Critic"], "10 8 * * 1")
+        self.assertEqual(jobs["Autonomy Apply Gate"], "7 * * * *")
+        example.write_text("autonomy_review: {}")
+        self.assertEqual(self.deploy("Lucy", env_overrides={"CONFIG_DIR": str(config)}).returncode, 2)
 
     def test_gate_jobs_run_a_script_and_are_the_only_ones_to_notify(self):
         self.deploy("Lucy")

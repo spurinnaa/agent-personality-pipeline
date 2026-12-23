@@ -27,6 +27,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pipeline_config import cycle_start, load_schedules  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 HOME = Path(os.environ.get("HERMES_HOME", "/home/ubuntu/.hermes"))
 # The line both critic prompts prescribe; a list dash or backticks around it are tolerated
@@ -37,8 +40,9 @@ TRACKS = (
 )
 
 
-def default_cycle_date() -> str:
-    return (datetime.now(timezone.utc) - timedelta(hours=12)).strftime("%Y-%m-%d")
+def default_cycle_date(start: int, now: datetime | None = None) -> str:
+    """The date of the cycle that is running now; ``start`` is the minute of the day it began."""
+    return ((now or datetime.now(timezone.utc)) - timedelta(minutes=start)).strftime("%Y-%m-%d")
 
 
 def blocks_for(text: str, date: str) -> list[str]:
@@ -71,18 +75,18 @@ def count_verdicts(text: str, date: str) -> tuple[int, int] | None:
     return approved, len(verdicts) - approved
 
 
-def in_window(stamp: str, date: str) -> bool:
-    """True if an ISO timestamp falls in [date 12:00, date+1 12:00) UTC.
+def in_window(stamp: str, date: str, start: int) -> bool:
+    """True if an ISO timestamp falls in the 24 hours from ``start`` minutes past midnight UTC on ``date``.
 
-    A cycle starts with the review at 23:00 and ends with the critic and the
-    notice after midnight, so the window straddles two calendar days.
+    The cycle begins with the first scheduled review and ends with the critic and
+    the notice, often after midnight, so the window straddles two calendar days.
     """
     try:
         moment = datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S")
-        start = datetime.strptime(date, "%Y-%m-%d") + timedelta(hours=12)
+        begin = datetime.strptime(date, "%Y-%m-%d") + timedelta(minutes=start)
     except ValueError:
         return False
-    return start <= moment < start + timedelta(hours=24)
+    return begin <= moment < begin + timedelta(hours=24)
 
 
 def read(path: Path) -> str:
@@ -92,19 +96,19 @@ def read(path: Path) -> str:
         return ""
 
 
-def promoted_changes(history: Path, date: str) -> int:
+def promoted_changes(history: Path, date: str, start: int) -> int:
     if not (history / ".git").exists():
         return 0
     out = subprocess.run(
         ["git", "-C", str(history), "log", "--format=%aI|%s"], capture_output=True, text=True
     ).stdout
-    return sum(1 for line in out.splitlines() if in_window(line, date) and "|applied" in line)
+    return sum(1 for line in out.splitlines() if in_window(line, date, start) and "|applied" in line)
 
 
-def run_counts(runlog: Path, date: str) -> tuple[int, int]:
+def run_counts(runlog: Path, date: str, start: int) -> tuple[int, int]:
     ok = err = 0
     for line in read(runlog).splitlines():
-        if in_window(line, date):
+        if in_window(line, date, start):
             ok += "\tstatus=ok" in line
             err += "\tstatus=error" in line
     return ok, err
@@ -122,7 +126,7 @@ def run_tests() -> str:
     return f"{ran.group(1) if ran else '?'} tests, {status}"
 
 
-def build_log(date: str, home: Path, history: Path, runlog: Path, skip_tests: bool):
+def build_log(date: str, home: Path, history: Path, runlog: Path, skip_tests: bool, start: int):
     rows = []
     total_proposals = 0
     for name, proposals_file, critic_file in TRACKS:
@@ -130,8 +134,8 @@ def build_log(date: str, home: Path, history: Path, runlog: Path, skip_tests: bo
         verdict = count_verdicts(read(home / critic_file), date)
         total_proposals += n
         rows.append((name, n, verdict))
-    promoted = promoted_changes(history, date)
-    ok, err = run_counts(runlog, date)
+    promoted = promoted_changes(history, date, start)
+    ok, err = run_counts(runlog, date, start)
     has_content = bool(total_proposals or promoted or ok or err)
     if not has_content:
         return None, {}
@@ -164,9 +168,9 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--date", default=default_cycle_date(),
-                        help="cycle date = day the review ran (default: UTC now minus 12h, "
-                             "so a 00:30 run summarises the cycle that started at 23:00 the day before)")
+    parser.add_argument("--date", help="cycle date = day the review ran (default: the running cycle, "
+                                       "which began at the first review time in cron-schedules.yaml)")
+    parser.add_argument("--config", type=Path, default=REPO / "config")
     parser.add_argument("--home", type=Path, default=HOME)
     parser.add_argument("--history", type=Path, default=None)
     parser.add_argument("--runlog", type=Path, default=None)
@@ -178,7 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     history = args.history or args.home / "persona-history"
     runlog = args.runlog or args.home / "maturation-run-log.log"
 
-    text, stats = build_log(args.date, args.home, history, runlog, args.skip_tests)
+    start = cycle_start(load_schedules(args.config))
+    args.date = args.date or default_cycle_date(start)
+    text, stats = build_log(args.date, args.home, history, runlog, args.skip_tests, start)
     if text is None:
         print(f"maturation_publish: nothing new for {args.date}", file=sys.stderr)
         return 0

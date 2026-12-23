@@ -139,6 +139,10 @@ CONFIG_JSON=$(python3 "$REPO_ROOT/scripts/pipeline_config.py" --config-dir "$CON
     fi
     exit 2
 }
+# Schedules come from cron-schedules.yaml too; maturation_publish.py derives its cycle window from the same file
+SCHEDULES=$(PYTHONPATH="$REPO_ROOT/scripts" python3 -c "import sys, pathlib, pipeline_config as p
+for job, expression in p.load_schedules(pathlib.Path(sys.argv[1])).items(): print(job + '=' + expression)" "$CONFIG_DIR") || exit 2
+schedule_of() { sed -n "s/^$1=//p" <<< "$SCHEDULES"; }
 if [ -z "$CONFIG_JSON" ]; then
     echo "error: failed to load pipeline config (empty output)" >&2
     exit 2
@@ -249,26 +253,26 @@ declare -A JOB_PROMPT_FILE
 declare -A JOB_DELIVER
 declare -A JOB_EXTRA_EXPRS
 
-JOB_SCHEDULE["Personality Maturation Review"]="0 6 * * 0"
+JOB_SCHEDULE["Personality Maturation Review"]="$(schedule_of personality_review)"
 JOB_PROMPT_FILE["Personality Maturation Review"]="$REPO_ROOT/prompts/personality-review.md"
 JOB_DELIVER["Personality Maturation Review"]="local"
 JOB_EXTRA_EXPRS["Personality Maturation Review"]="s|{PERSONALITY_PROPOSALS_FILE}|$PERSONALITY_PROPOSALS_FILE|g"
 
-JOB_SCHEDULE["Personality Change Critic"]="0 7 * * 0"
+JOB_SCHEDULE["Personality Change Critic"]="$(schedule_of personality_critic)"
 JOB_PROMPT_FILE["Personality Change Critic"]="$REPO_ROOT/prompts/personality-critic.md"
 JOB_DELIVER["Personality Change Critic"]="local"
 
-JOB_SCHEDULE["Autonomy Maturation Review"]="0 21 */3 * *"
+JOB_SCHEDULE["Autonomy Maturation Review"]="$(schedule_of autonomy_review)"
 JOB_PROMPT_FILE["Autonomy Maturation Review"]="$REPO_ROOT/prompts/autonomy-review.md"
 JOB_DELIVER["Autonomy Maturation Review"]="local"
 JOB_EXTRA_EXPRS["Autonomy Maturation Review"]="s|{AUTONOMY_PROPOSALS_FILE}|$AUTONOMY_PROPOSALS_FILE|g"
 
-JOB_SCHEDULE["Autonomy Change Critic"]="0 22 */3 * *"
+JOB_SCHEDULE["Autonomy Change Critic"]="$(schedule_of autonomy_critic)"
 JOB_PROMPT_FILE["Autonomy Change Critic"]="$REPO_ROOT/prompts/autonomy-critic.md"
 JOB_DELIVER["Autonomy Change Critic"]="local"
 
-# The gate jobs run no LLM. Every 30 minutes they look for a fresh verdict; only they may message the user.
-GATE_SCHEDULE="5,35 * * * *"
+# The gate jobs run no LLM. They look for a fresh verdict; only they may message the user.
+GATE_SCHEDULE="$(schedule_of apply_gate)"
 
 # Extra expressions for critic jobs (arrays, not strings)
 JOB_EXTRA_EXPRS_PERSONALITY_CRITIC=(

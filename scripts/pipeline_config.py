@@ -8,6 +8,7 @@ validates required keys and types, exits with code 2 on any schema violation.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,10 @@ MODEL_PINNING_REQUIRED: dict[str, type] = {
 
 VALID_CRITIC_BIAS = {"reject", "neutral", "approve"}
 VALID_EVIDENCE_THRESHOLD = {"single", "repeated", "strong"}
+
+
+SCHEDULED_JOBS = ("personality_review", "personality_critic", "autonomy_review", "autonomy_critic", "apply_gate")
+CRON_EXPRESSION = re.compile(r"[0-9*][0-9*/,-]*(?: [0-9*][0-9*/,-]*){4}")
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
@@ -194,6 +199,39 @@ def load_config(config_dir: Path) -> dict[str, Any]:
             "model_path": str(model_path),
         },
     }
+
+
+def load_schedules(config_dir: Path) -> dict[str, str]:
+    """The cron expression of every job, from cron-schedules.yaml (or its .example)."""
+    path = config_dir / "cron-schedules.yaml"
+    if not path.exists():
+        path = config_dir / "cron-schedules.yaml.example"
+    data = load_yaml(path)
+    schedules = {}
+    for job in SCHEDULED_JOBS:
+        section = data.get(job)
+        value = section.get("schedule") if isinstance(section, dict) else None
+        if not isinstance(value, str) or not CRON_EXPRESSION.fullmatch(value):
+            print(f"cron-schedules: '{job}.schedule' must be a 5-field cron expression, got {value!r} ({path})", file=sys.stderr)
+            sys.exit(2)
+        schedules[job] = value
+    return schedules
+
+
+def cycle_start(schedules: dict[str, str]) -> int:
+    """Minute of the day (UTC) at which a cycle begins: the earliest review.
+
+    The critic, the gate and the notice run after it, if need be past midnight, so
+    the 24 hours from here hold the whole cycle that is named after the review's date.
+    """
+    def first(field: str) -> int:
+        return int(re.match(r"\d+", field).group()) if field[0].isdigit() else 0
+
+    starts = []
+    for job in ("personality_review", "autonomy_review"):
+        minute, hour = schedules[job].split()[:2]
+        starts.append((first(hour) * 60 + first(minute)) % 1440)
+    return min(starts)
 
 
 def print_summary(config: dict[str, Any]) -> None:

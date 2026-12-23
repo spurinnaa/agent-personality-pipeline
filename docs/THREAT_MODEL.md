@@ -171,8 +171,8 @@ suite.
 
 | ID | README claim | Status | Enforcing mechanism | Test / evidence | Notes |
 |---|---|---|---|---|---|
-| ARCH-A | Personality Review Weekly Sun 06:00 | convention only | — | manual `cronjob list` check | Live job `0 6 * * 0` matches. `config/cron-schedules.yaml` is assigned in `deploy-cron.sh` L21 and never read. |
-| ARCH-B | Personality Critic Weekly Sun 07:00 | convention only | — | manual `cronjob list` check | Live job `0 7 * * 0` matches. Same unread config. |
+| ARCH-A | Personality Review Weekly Sun 06:00 | enforced | `scripts/pipeline_config.py#def load_schedules` | `tests/test_deploy_cron.py` | deploy-cron.sh takes the schedule from `config/cron-schedules.yaml`. A job edited by hand afterwards is not noticed. |
+| ARCH-B | Personality Critic Weekly Sun 07:00 | enforced | `scripts/pipeline_config.py#def load_schedules` | `tests/test_deploy_cron.py` | Same source as ARCH-A. |
 | ARCH-C | SOUL.md updated | enforced | `scripts/gate-job.py#def judge` | `tests/test_gate_job.py` | In the deployed jobs the critic only writes a verdict and a patch; the gate job, which runs no LLM, applies and commits. Residual: the agent still shares the UID that owns SOUL.md, so it can write the file directly until the read-only install. |
 | ARCH-D | Silent | enforced | `scripts/gate-job.py#def main` | `tests/test_gate_job.py` | Only the gate job has a chat target, and it prints only after a commit; a rejection goes to `apply-gate.log`. |
 | ARCH-E | Autonomy Review Every 3 days 21:00 | convention only | — | manual `cronjob list` check | Live job `0 21 */3 * *` matches. |
@@ -182,7 +182,7 @@ suite.
 | CONCEPT-evidence-based | Evidence-Based | convention only | — | — | Evidence bar is prompt text; no schema, no citation validator, no rejection counter. |
 | CONCEPT-outbound-messages-need-a-gate-not-a-prompt | Outbound Messages Need a Gate, Not a Prompt | enforced | `scripts/scheduled-message-guard.py#def check` | `tests/test_scheduled_message_guard.py` | The README's own argument, implemented. |
 | CONCEPT-the-guard-is-blind-without-both-message-stores | The Guard Is Blind Without Both Message Stores | enforced | `scripts/history-adapter.py#def merge` | `tests/test_history_adapter.py` | Merge, tz conversion, dedupe, and the guard-readable CLI contract are all tested. |
-| CFG-cron-schedules.yaml | config/cron-schedules.yaml | convention only | — | — | No consumer. `deploy-cron.sh` L21 assigns the path; no line reads it. |
+| CFG-cron-schedules.yaml | config/cron-schedules.yaml | enforced | `scripts/pipeline_config.py#def load_schedules` | `tests/test_maturation_publish.py` | Read by deploy-cron.sh and by maturation_publish.py (daily window). The `delivery` and `skills` keys are documentation only. |
 | CFG-model-pinning.yaml | config/model-pinning.yaml | convention only | — | — | No consumer. `pin-model.sh` hardcodes its own defaults instead. |
 | CFG-stability-limits.yaml | config/stability-limits.yaml | enforced | `scripts/apply-gate.py#def cap_problem` | `tests/test_apply_gate.py` | apply-gate.py enforces `editable_sections`, both line caps and `max_changes_per_week`. `critic_bias` and `evidence_threshold` are only rendered into the prompts. |
 | CFG-scheduled-message-guard.json | config/scheduled-message-guard.json | enforced | `scripts/scheduled-message-guard.py#DEFAULTS` | `tests/test_scheduled_message_guard.py` | Only the `.example` is shipped. `--config` (L209) is honoured but `examples/send-guard-wrapper.py` never passes it, so `DEFAULTS` govern live behaviour. |
