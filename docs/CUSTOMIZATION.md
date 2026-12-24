@@ -66,9 +66,9 @@ personality_critic:
 
 # Autonomy Track
 autonomy_review:
-  schedule: "0 21 */3 * *" # Every 3 days 21:00 UTC
+  schedule: "0 21 * * *" # Daily 21:00 UTC; wake-check.py lets one through every 72 h
 autonomy_critic:
-  schedule: "0 22 */3 * *" # 1 hour after review
+  schedule: "0 22 * * *" # 1 hour after review
 ```
 
 **Common alternatives:**

@@ -393,6 +393,18 @@ deploy_cron() {
     model_json="$(model_json_for "$name")"
 
     # Check if job already exists
+    # The autonomy jobs run daily; a script decides before the model starts whether there is work
+    local -a wake=()
+    if [[ "$name" == Autonomy* ]]; then
+        local job=review
+        [[ "$name" == *Critic* ]] && job=critic
+        wake=(--script "wake-autonomy-$job.sh")
+        if [ "$DRY_RUN" -eq 0 ]; then
+            write_job_script "wake-autonomy-$job.sh" "$REPO_ROOT/scripts/wake-check.py" "$job" \
+                --proposals "$AUTONOMY_PROPOSALS_FILE" --pending "$PENDING_DIR"
+        fi
+    fi
+
     local existing_id
     existing_id="$(find_job_id "$name")"
 
@@ -414,7 +426,7 @@ deploy_cron() {
                 --deliver "$deliver" \
                 --workdir "$MEMORY_DIR" \
                 --clear-skills \
-                --skill "file" --skill "delegation" --skill "terminal" --skill "session_search"
+                --skill "file" --skill "delegation" --skill "terminal" --skill "session_search" ${wake[@]+"${wake[@]}"}
             
             if [ $? -eq 0 ]; then
                 echo "  ✓ Updated: $name"
@@ -441,7 +453,7 @@ deploy_cron() {
                 --name "$name" \
                 --deliver "$deliver" \
                 --workdir "$MEMORY_DIR" \
-                --skill "file" --skill "delegation" --skill "terminal" --skill "session_search"
+                --skill "file" --skill "delegation" --skill "terminal" --skill "session_search" ${wake[@]+"${wake[@]}"}
             
             if [ $? -eq 0 ]; then
                 echo "  ✓ Created: $name"

@@ -121,9 +121,9 @@ personality_critic:
   schedule: "0 7 * * 0"      # Minggu 07:00 UTC (14:00 local)
 
 autonomy_review:
-  schedule: "0 21 */3 * *"   # Tiap 3 hari 21:00 UTC (04:00 local)
+  schedule: "0 21 * * *"   # Tiap hari 21:00 UTC, review jalan tiap 72 jam (04:00 local)
 autonomy_critic:
-  schedule: "0 22 */3 * *"   # Tiap 3 hari 22:00 UTC (05:00 local)
+  schedule: "0 22 * * *"   # Tiap hari 22:00 UTC, hanya kalau ada review baru (05:00 local)
 ```
 
 ---

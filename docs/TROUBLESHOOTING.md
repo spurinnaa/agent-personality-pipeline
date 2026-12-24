@@ -116,7 +116,7 @@ hermes cron list --json | jq -r '.[] | select(.name | test("Critic")) | "\(.name
 **Fix:** Use explicit cron expressions:
 ```yaml
 # Weekly: "0 6 * * 0" (not "every 7 days")
-# Every 3 days: "0 21 */3 * *" (works correctly)
+# Every 3 days: daily plus scripts/wake-check.py ("*/3" runs on the 31st and again on the 1st)
 ```
 
 ---

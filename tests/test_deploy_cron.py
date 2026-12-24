@@ -263,6 +263,20 @@ class DeploysAllFourJobs(DeployTestCase):
         self.assertEqual([c["name"] for c in self.create_calls()], ["Personality Apply Gate", "Autonomy Apply Gate"])
         self.assertEqual(len(self.edit_calls()), 4)
 
+    def test_autonomy_jobs_run_daily_behind_the_wake_check(self):
+        self.deploy("Lucy")
+        for job in self.invocations():
+            if job["no_agent"]:
+                continue
+            daily = job["name"].startswith("Autonomy")
+            self.assertEqual(bool(job["script"]), daily, job["name"])
+            self.assertNotIn("*/3", job["schedule"])
+            if daily:
+                self.assertEqual(job["schedule"].split()[2:], ["*", "*", "*"])
+                script = self.memory / "scripts" / job["script"]
+                proc = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=git_env())
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_schedules_come_from_config(self):
         config = self.root / "config"
         shutil.copytree(REPO_ROOT / "config", config)

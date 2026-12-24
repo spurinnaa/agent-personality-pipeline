@@ -175,8 +175,8 @@ suite.
 | ARCH-B | Personality Critic Weekly Sun 07:00 | enforced | `scripts/pipeline_config.py#def load_schedules` | `tests/test_deploy_cron.py` | Same source as ARCH-A. |
 | ARCH-C | SOUL.md updated | enforced | `scripts/gate-job.py#def judge` | `tests/test_gate_job.py` | In the deployed jobs the critic only writes a verdict and a patch; the gate job, which runs no LLM, applies and commits. Residual: the agent still shares the UID that owns SOUL.md, so it can write the file directly until the read-only install. |
 | ARCH-D | Silent | enforced | `scripts/gate-job.py#def main` | `tests/test_gate_job.py` | Only the gate job has a chat target, and it prints only after a commit; a rejection goes to `apply-gate.log`. |
-| ARCH-E | Autonomy Review Every 3 days 21:00 | convention only | — | manual `cronjob list` check | Live job `0 21 */3 * *` matches. |
-| ARCH-F | Autonomy Critic Every 3 days 22:00 | convention only | — | manual `cronjob list` check | Live job `0 22 */3 * *` matches. |
+| ARCH-E | Autonomy Review Every 3 days 21:00 | enforced | `scripts/wake-check.py#def review_due` | `tests/test_wake_check.py` | The job starts daily; the check wakes the model 72 hours after the last review that wrote something. |
+| ARCH-F | Autonomy Critic Every 3 days 22:00 | enforced | `scripts/wake-check.py#def critic_due` | `tests/test_wake_check.py` | The job starts daily; the check wakes the model only for a review it has not judged. |
 || CONCEPT-review-critic-pattern | Review -> Critic Pattern | convention only | — | — | The `local` vs `origin` deliver split is real in the live jobs but set by hand; the repo ships no reader for it. (README: \"Two tracks (same model, same UID, same toolset — enforced by: prompt)\") |
 | CONCEPT-silent-by-default | Silent by Default | convention only | — | — | "max 5 lines" is prompt text with no post-processing. |
 | CONCEPT-evidence-based | Evidence-Based | convention only | — | — | Evidence bar is prompt text; no schema, no citation validator, no rejection counter. |

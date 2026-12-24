@@ -13,12 +13,14 @@ personality_critic:
   description: "Personality Change Critic - evaluates proposals"
 
 # Autonomy Track (every 3 days)
+# Scheduled daily: wake-check.py keeps the model asleep until 72 hours have passed.
+# Do not use */3 in the day-of-month field, it restarts on the 1st of every month.
 autonomy_review:
-  schedule: "0 21 */3 * *"  # Every 3 days at 21:00 UTC
+  schedule: "0 21 * * *"  # Daily check at 21:00 UTC, a review every 72 hours
   description: "Autonomy Maturation Review - proposes boundary changes"
 
 autonomy_critic:
-  schedule: "0 22 */3 * *"  # Every 3 days at 22:00 UTC (1 hour after review)
+  schedule: "0 22 * * *"  # Daily check at 22:00 UTC, only after a new review
   description: "Autonomy Change Critic - evaluates boundary proposals"
 
 # Apply gate (no LLM): looks for a fresh verdict of the critic, applies it and notifies

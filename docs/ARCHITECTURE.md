@@ -83,7 +83,7 @@ graph TD
 |-----|----------|---------|----------|--------|
 | Personality Review | `0 6 * * 0` | `local` | file, delegation, terminal, session_search | `[]` |
 | Personality Critic | `0 7 * * 0` | `origin` | file, delegation, terminal, session_search | `[]` |
-| Autonomy Review | `0 21 */3 * *` | `local` | file, delegation, terminal, session_search | `[]` |
-| Autonomy Critic | `0 22 */3 * *` | `origin` | file, delegation, terminal, session_search | `[]` |
+| Autonomy Review | `0 21 * * *`, wakes after 72 h | `local` | file, delegation, terminal, session_search | `[]` |
+| Autonomy Critic | `0 22 * * *`, wakes after a new review | `origin` | file, delegation, terminal, session_search | `[]` |
 
 **Critical:** All jobs must have explicit `model` + `provider` pinned to prevent drift.
