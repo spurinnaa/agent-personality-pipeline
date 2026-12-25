@@ -37,6 +37,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from identity_lock import identity_lock  # noqa: E402
+
 HOME = Path(os.environ.get("HERMES_HOME", "/home/ubuntu/.hermes"))
 DEFAULT_SOUL = HOME / "SOUL.md"
 DEFAULT_HISTORY = HOME / "persona-history"
@@ -196,8 +199,9 @@ def cmd_rollback(args: argparse.Namespace) -> int:
     if old.returncode != 0:
         print(f"rollback: snapshot '{rev}' not found", file=sys.stderr)
         return 2
-    args.soul.write_text(old.stdout, encoding="utf-8")
-    commit = snapshot(args.soul, args.history, f"rollback to {rev}")
+    with identity_lock(args.soul):
+        args.soul.write_text(old.stdout, encoding="utf-8")
+        commit = snapshot(args.soul, args.history, f"rollback to {rev}")
     print(f"rollback: restored from {rev}" + (f", snapshot {commit}" if commit else ""))
     return 0
 

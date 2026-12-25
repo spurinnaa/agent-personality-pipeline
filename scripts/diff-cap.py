@@ -295,6 +295,17 @@ def main(argv: list[str] | None = None) -> int:
     repo_raw = args.repo or (Path.home() / ".hermes")
     repo = resolve_repo(str(repo_raw))
 
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from identity_lock import identity_lock
+
+    try:
+        with identity_lock(repo):
+            return measure(args, repo, cap, protect, allow)
+    except TimeoutError as exc:
+        fail(f"error: {exc}", EXIT_GIT_FAILED)
+
+
+def measure(args: argparse.Namespace, repo: Path, cap: int, protect: tuple[str, ...], allow: tuple[str, ...]) -> int:
     report = Report()
     payload: dict = {
         "repo": str(repo),

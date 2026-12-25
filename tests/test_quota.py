@@ -41,17 +41,22 @@ class GateRepoCase(unittest.TestCase):
         stamp = f"{int(time.time() - days_ago * 86400)} +0000"
         self.git("commit", "-q", "--allow-empty", "-m", message, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp)
 
-    def gate(self, track, approved=1, date="2026-12-16"):
+    def command(self, track, approved=1, date="2026-12-16"):
         section, patch = PATCHES[track]
         verdicts = [approve(section, f"P{i}")[0] for i in range(approved)]
-        (self.dir / "v.json").write_text(json.dumps({"track": track, "date": date, "critic_model": "m",
+        (self.dir / f"{track}.json").write_text(json.dumps({"track": track, "date": date, "critic_model": "m",
                                                      "patch_file": f"{track}-{date}.patch", "verdicts": verdicts}))
-        (self.dir / "p.patch").write_text(patch)
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), "--verdict", str(self.dir / "v.json"), "--patch", str(self.dir / "p.patch"),
+        (self.dir / f"{track}.patch").write_text(patch)
+        return [
+             sys.executable, str(SCRIPT), "--verdict", str(self.dir / f"{track}.json"), "--patch", str(self.dir / f"{track}.patch"),
              "--identity", str(self.soul), "--config", str(CONFIG), "--track", track, "--out", str(self.dir / "out"),
-             "--proposals", str(self.dir / "proposals.md"), "--baseline", str(self.dir / "none.json"), "--apply"],
-            capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(self.dir)})
+             "--proposals", str(self.dir / "proposals.md"), "--baseline", str(self.dir / "none.json"), "--apply"]
+
+    def env(self, **more):
+        return {**os.environ, "PYTHONPATH": str(self.dir), **more}
+
+    def gate(self, *args, **kw):
+        return subprocess.run(self.command(*args, **kw), capture_output=True, text=True, env=self.env())
 
 
 class QuotaTests(GateRepoCase):

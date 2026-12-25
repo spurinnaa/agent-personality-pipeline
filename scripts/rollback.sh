@@ -10,7 +10,7 @@
 # snapshot that somehow touched anything else is refused, because reverting it
 # would silently undo work nobody asked about.
 #
-# Exit codes: 0 ok, 1 nothing to roll back, 2 bad input, 3 unsafe, 5 conflict.
+# Exit codes: 0 ok, 1 nothing to roll back, 2 bad input, 3 unsafe, 5 conflict, 6 lock busy.
 
 set -euo pipefail
 
@@ -36,7 +36,7 @@ Usage: rollback.sh [--repo DIR] [--steps N] [--list] [--dry-run]
   --list        show recent snapshots and exit
   --dry-run     show what would be reverted, change nothing
 
-Exit codes: 0 ok, 1 nothing to roll back, 2 bad input, 3 unsafe, 5 conflict.
+Exit codes: 0 ok, 1 nothing to roll back, 2 bad input, 3 unsafe, 5 conflict, 6 lock busy.
 EOF
 }
 
@@ -136,6 +136,14 @@ if [ "${#OFFENDERS[@]}" -gt 0 ]; then
     printf '       %s\n' "${OFFENDERS[@]}"
     echo "       revert them by hand if that is really what you want"
     exit 3
+fi
+
+# Same lock as scripts/identity_lock.py. The script starts itself again under flock, so the count
+# and the range above are read again once the lock is ours; -o keeps git's children from holding it.
+if [ "$DRY" -eq 0 ] && [ -z "${IDENTITY_LOCKED:-}" ]; then
+    export IDENTITY_LOCKED=1
+    exec flock -o -w "${IDENTITY_LOCK_TIMEOUT:-60}" -E 6 "$(git -C "$DIR" rev-parse --absolute-git-dir)/identity.lock" \
+        bash "${BASH_SOURCE[0]}" --repo "$DIR" --steps "$STEPS"
 fi
 
 if [ "$DRY" -eq 1 ]; then

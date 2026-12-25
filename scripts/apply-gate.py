@@ -4,6 +4,7 @@ import argparse, difflib, json, os, re, subprocess, sys, tempfile, time
 from datetime import date as Date
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from identity_lock import identity_lock  # noqa: E402
 from pipeline_config import load_config  # noqa: E402
 OK, REJECT = 0, 1
 WEEK = 7 * 86400
@@ -176,6 +177,14 @@ def main(argv=None):
     ap.add_argument("--apply", action="store_true", help="write the accepted candidate to --identity and commit it")
     ap.add_argument("--state-db", type=Path, help="Hermes state.db, read when session_search is not importable")
     a = ap.parse_args(argv)
+    if not (a.apply and a.identity.is_file()):
+        return judge(a)
+    try:
+        with identity_lock(a.identity):  # from reading the file until the commit
+            return judge(a)
+    except TimeoutError as exc:
+        fail(f"error: {exc}")
+def judge(a):
     limits = load_config(a.config)["stability_limits"]
     editable = set(limits[a.track].get("editable_sections", []))
     d = load_verdict(a.verdict, a.track)
