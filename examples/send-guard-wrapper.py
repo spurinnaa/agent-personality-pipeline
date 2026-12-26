@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Example: gate a template-pool sender through the guard.
 
-Copy next to your sender and adjust the four paths. This is the piece that
+Copy next to your sender and adjust the paths. This is the piece that
 actually stops drift -- the guard on its own is just a script nobody calls.
 
 Design notes worth keeping when you adapt this:
@@ -40,9 +40,10 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-# --- adjust these four ------------------------------------------------------
+# --- adjust these ---------------------------------------------------------
 GUARD = Path(__file__).resolve().parent / "scheduled-message-guard.py"
 ADAPTER = Path(__file__).resolve().parent / "history-adapter.py"
+CONFIG = Path(__file__).resolve().parents[1] / "config" / "scheduled-message-guard.json"  # optional
 CHAT_HISTORY = Path.home() / ".agent" / "chat_history.json"
 STATE_DB = Path.home() / ".agent" / "state.db"
 CACHE = Path.home() / ".agent" / "guard_history.jsonl"
@@ -117,6 +118,23 @@ def parse_verdict(stdout: str) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def config_args() -> list[str]:
+    """`--config FILE` when the file exists and can be used.
+
+    The guard dies on a config it cannot parse, and a dead guard means every send
+    is allowed. So a broken file is logged and the guard runs with its defaults.
+    """
+    if not CONFIG.exists():
+        return []
+    try:
+        if not isinstance(json.loads(CONFIG.read_text(encoding="utf-8")), dict):
+            raise ValueError("not a JSON object")
+    except (OSError, ValueError) as exc:
+        log_decision("ERROR", "config-unusable", str(exc))
+        return []
+    return ["--config", str(CONFIG)]
+
+
 def allow_send(text: str) -> tuple[bool, str]:
     if not GUARD.exists():
         log_decision("ALLOW", "guard-missing", text)
@@ -128,7 +146,7 @@ def allow_send(text: str) -> tuple[bool, str]:
     try:
         res = subprocess.run(
             [sys.executable, str(GUARD), "--history", str(history),
-             "--candidate", text, "--json"],
+             "--candidate", text, "--json", *config_args()],
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError) as exc:

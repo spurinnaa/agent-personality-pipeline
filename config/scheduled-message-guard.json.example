@@ -8,5 +8,6 @@
     "nov", "novian", "hai", "halo", "hello", "hi", "pagi", "siang",
     "sore", "malam"
   ],
-  "max_opener_words": 2
+  "max_opener_words": 2,
+  "fuzzy_threshold": 0.0
 }

@@ -74,6 +74,7 @@ class WrapperTestCase(unittest.TestCase):
         self.wrapper.CACHE = self.tmp / "guard_history.jsonl"
         self.wrapper.CHAT_HISTORY = self.tmp / "chat_history.json"
         self.wrapper.STATE_DB = self.tmp / "state.db"
+        self.wrapper.CONFIG = self.tmp / "scheduled-message-guard.json"
         self.wrapper.DECISION_LOG = self.tmp / "guard-decisions.log"
         self.wrapper.ADAPTER = self.write_script("adapter.py", FAKE_ADAPTER)
         self.wrapper.CACHE_MAX_AGE_SECONDS = 0  # never reuse a stale cache
@@ -87,6 +88,42 @@ class WrapperTestCase(unittest.TestCase):
         if not self.wrapper.DECISION_LOG.exists():
             return []
         return self.wrapper.DECISION_LOG.read_text(encoding="utf-8").splitlines()
+
+
+class ConfigReachesTheGuard(WrapperTestCase):
+    """The file in config/ decides, not the defaults in the guard's code."""
+
+    CANDIDATE = "laporan semalam: backup selesai, disk 71%"
+
+    def setUp(self):
+        super().setUp()
+        self.wrapper.GUARD = REPO / "scripts" / "scheduled-message-guard.py"
+
+    def test_a_rule_from_the_config_file_blocks(self):
+        self.assertTrue(self.wrapper.allow_send(self.CANDIDATE)[0])
+        self.wrapper.CONFIG.write_text('{"forbidden_terms": ["backup"]}', encoding="utf-8")
+        allowed, reason = self.wrapper.allow_send(self.CANDIDATE)
+        self.assertFalse(allowed, reason)
+
+    def test_a_broken_config_does_not_switch_the_guard_off(self):
+        for broken in ('{"forbidden_terms": [', '["backup"]'):
+            with self.subTest(broken):
+                self.wrapper.CONFIG.write_text(broken, encoding="utf-8")
+                self.assertFalse(self.wrapper.allow_send("sayang malu-malu")[0])  # still blocked by the defaults
+                self.assertIn("config-unusable", "".join(self.log_lines()))
+
+    def test_default_path_is_the_config_dir_of_the_repo(self):
+        self.assertEqual(load_wrapper().CONFIG, REPO / "config" / "scheduled-message-guard.json")
+
+
+class ConfigDrift(unittest.TestCase):
+    def test_example_equals_the_defaults_in_the_code(self):
+        spec = importlib.util.spec_from_file_location("guard", REPO / "scripts" / "scheduled-message-guard.py")
+        guard = importlib.util.module_from_spec(spec)
+        sys.modules["guard"] = guard
+        spec.loader.exec_module(guard)
+        example = json.loads((REPO / "config" / "scheduled-message-guard.json.example").read_text(encoding="utf-8"))
+        self.assertEqual(example, guard.DEFAULTS)
 
 
 class InfrastructureFailureFailsOpen(WrapperTestCase):
